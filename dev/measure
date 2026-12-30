@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reports build time, memory of the build, binary size and start time with 1, 5 and 20 MB embedded, plain and compressed,
-# as a Markdown table. Then the time of reads of a 20 MB file, as a second table. It fails if 10 bytes of the file don't
-# come much faster than all of it. `dev/measure reads` does only the reads.
+# as a Markdown table. Then the time of reads of a 20 MB file, as a second table. It fails if 10 bytes of the file,
+# plain or compressed, don't come much faster than all of it. `dev/measure reads` does only the reads.
 # Needs ./blood-bag. Takes about a minute: the builds run one at a time.
 #
 # Half of the bytes are random (like images) and half are text that packs well (like scripts).
@@ -64,20 +64,25 @@ builds() {
 ms() { awk -v n="$1" 'BEGIN { printf "%.2f ms", n / 1e6 }'; }
 
 reads() {
-    local small full unpack
+    local small full part unpack
     prepare reads 40 true # 20,000,000 random bytes and as many of text
     cp dev/reads.blood "$work/reads/app/main.blood"
     dev/blood --sh "set -e; cd $work/reads/app; $root/blood-bag gen >&2; blood build app.main --release -o app >&2; ./app" \
         > "$work/reads.txt" 2> "$work/reads.log" || { cat "$work/reads.log" >&2; exit 1; }
-    read -r small full unpack < "$work/reads.txt"
+    read -r small full part unpack < "$work/reads.txt"
     echo "| Read of a 20 MB file | Time |"
     echo "|---|---|"
     echo "| 10 bytes of it | $(ms "$small") |"
     echo "| all of it | $(ms "$full") |"
+    echo "| 10 bytes of it, compressed | $(ms "$part") |"
     echo "| all of it, compressed | $(ms "$unpack") |"
     # A ratio and not a fixed time: both times come from one run, so a slow machine doesn't fail.
     [ $((small * 5)) -le "$full" ] || {
         echo "dev/measure: a small range is slow: 10 bytes took $(ms "$small"), all of the file $(ms "$full")" >&2
+        exit 1
+    }
+    [ $((part * 5)) -le "$unpack" ] || {
+        echo "dev/measure: a small range of a compressed file is slow: 10 bytes took $(ms "$part"), all of the file $(ms "$unpack")" >&2
         exit 1
     }
 }

@@ -67,9 +67,14 @@ A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text` and `
 | Call | Gives |
 |---|---|
 | `f.text()`, `f.bytes()` | as above |
-| `f.each_chunk { chunk => .. }` | the contents, a binary file at most 1 MiB at a time. A compressed file comes unpacked, in one piece |
-| `f.range(from, to)` | a part of the contents. Of a file that isn't compressed, only the 1 MiB pieces it touches are read. A compressed file is unpacked whole |
+| `f.each_chunk { chunk => .. }` | the contents, a binary file at most 1 MiB at a time. A compressed file comes unpacked, also at most 1 MiB at a time |
+| `f.range(from, to)` | a part of the contents. Only the 1 MiB pieces it touches are read, and unpacked if the file is compressed |
 | `f.stored()` | the contents as they are stored, which for a file with `gzip` is gzip |
+
+A compressed file is stored in pieces: each 1 MiB of it is compressed on its own, and the pieces joined are one valid gzip stream. Code from
+blood-bag 0.1.0 has one stream for the whole file: it still works, but every read unpacks all of it. Run `gen` again to get
+pieces, and update `bag` first, since the new code doesn't compile with `bag` 0.1.0. If a piece is damaged, `each_chunk` fails with
+`Corrupt` after it gave the pieces before it.
 
 Text means valid UTF-8 without a NUL byte.
 
@@ -173,7 +178,7 @@ share in front of them, or replace the header of the answer.
 - **Blood files inside an embedded folder** are loaded as your own code. List the folder in `package.blood`:
   `unloaded: ["assets/*"]`.
 - **A library that others fetch must not set `"dev": true`.** Give it a [folder](#development-mode-in-a-library) in another member.
-- **Compressed files are unpacked at every call.** Keep the result if you need it often.
+- **Compressed files are unpacked at every call**, though only the 1 MiB pieces that the call reads. Keep the result if you need it often.
 - **Two files with one name in different case** both work, but a case-insensitive disk can hold only one of them.
 - **Tested on Linux (x86_64 and ARM) and macOS 15 (Apple silicon)** with Blood 0.0.28, and nowhere else yet.
 

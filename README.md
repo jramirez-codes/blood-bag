@@ -175,7 +175,7 @@ compiler used for it. Binary files take a seventh more room than on disk, since 
 | all of it | 12.55 ms |
 | all of it, compressed | 8.30 ms |
 
-A small range of a plain file unpacks only the 1 MiB pieces it touches. A compressed file is unpacked whole at every read.
+A small range unpacks only the 1 MiB pieces it touches, of a plain file and of a compressed one.
 
 ## When not to use it
 

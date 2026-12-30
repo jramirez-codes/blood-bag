@@ -13,7 +13,7 @@ priv fn median(runs: u64, read: () -> u64 fails E) -> u64 fails E {
     times[runs / 2]
 }
 
-/// Prints the median times of a small range, a full read and unpacking, for `dev/measure`.
+/// Prints the median times of a small range and a full read, of a plain and of a compressed file, for `dev/measure`.
 pub fn main() -> u8 fails { bag.Error, std.sys.IoError } {
     let random = files.file("random.bin")?
     let script = files.file("script.js")?
@@ -23,7 +23,8 @@ pub fn main() -> u8 fails { bag.Error, std.sys.IoError } {
     }
     let small = median(21) { => random.range(10, 20)?.len() }?
     let full = median(21) { => random.bytes()?.len() }?
+    let part = median(21) { => script.range(10, 20)?.len() }?
     let unpack = median(5) { => script.bytes()?.len() }?
-    provide { std.sys.Host } { std.sys.Stdio.write_out("$small $full $unpack\n")? }
+    provide { std.sys.Host } { std.sys.Stdio.write_out("$small $full $part $unpack\n")? }
     0
 }

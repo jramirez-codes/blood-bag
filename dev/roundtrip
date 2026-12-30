@@ -100,6 +100,37 @@ pub fn main() -> u8 {
     }
 }
 EOF
+    # A library of its own repository, with development mode in a member that nobody else fetches.
+    mkdir -p "$dir/library/lib/files" "$dir/library/devtools" "$dir/user"
+    echo hello > "$dir/library/lib/files/hello.txt"
+    printf 'Workspace {\n    members: ["lib", "devtools"]\n}\n' > "$dir/library/workspace.blood"
+    printf '{ "folders": ["lib/files"], "namespace": "mylib.assets", "out": "lib/embedded/assets", "dev": "devtools/embedded" }\n' \
+        > "$dir/library/blood-bag.json"
+    printf 'Package {\n    name: "mylib"\n    caps: []\n}\n' > "$dir/library/lib/package.blood"
+    cat > "$dir/library/lib/mylib.blood" <<'EOF'
+namespace mylib
+
+pub fn greeting() -> str needs { bag.Files } { bag.Files.text("hello.txt") ?? "missing" }
+EOF
+    printf 'Package {\n    name: "devtools"\n    entry: "devtools.main"\n    caps: [.Env, .Fs, .Stdio]\n    deps: [Dep { name: "mylib" }]\n}\n' \
+        > "$dir/library/devtools/package.blood"
+    cat > "$dir/library/devtools/main.blood" <<'EOF'
+namespace devtools
+
+pub fn main() -> u8 fails { bag_dev.ReleaseBuild } {
+    provide { std.sys.Host, bag_dev.Disk(mylib.assets_dev.disk(".")?) } { std.sys.Stdio.eprintln(mylib.greeting()) }
+    0
+}
+EOF
+    printf 'Package {\n    name: "app"\n    entry: "app.main"\n    caps: [.Env, .Fs, .Stdio]\n}\n' > "$dir/user/package.blood"
+    cat > "$dir/user/main.blood" <<'EOF'
+namespace app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, mylib.assets.Embedded } { std.sys.Stdio.eprintln("got ${mylib.greeting()}") }
+    0
+}
+EOF
     # The nearest workspace.blood would be ours, so these run where only the projects are mounted.
     image=$(docker images --format '{{.Repository}}:{{.Tag}}' blood-bag-dev | head -1)
     cat > "$dir/grants" <<'EOF'
@@ -129,10 +160,27 @@ EOF
             add http --name bag_http --caps Clock,Fs,Net,Process,Random,Scheduler
             blood-bag gen; blood check; blood run app.main
         }
+        library() {
+            set -e; cd library
+            (cd lib && add bag)
+            (cd devtools && add disk --name bag_dev --caps Fs)
+            blood-bag gen; blood-bag check; blood check; blood lint
+            if grep -rF "dbg(" lib; then echo "the library holds dbg"; return 1; fi
+            git init -q; git add -A; git -c user.name=test -c user.email=test@localhost commit -qm library
+            echo edited > lib/files/hello.txt
+            blood run --dev devtools.main > ../dev-run 2>&1; cat ../dev-run; grep -qx edited ../dev-run
+            blood build devtools.main -o ../release
+            if ../release; then echo "development mode ran in a release build"; return 1; fi
+            url=file:///work/library rev=$(git rev-parse HEAD)
+            cd ../user
+            add lib --name mylib
+            blood check; blood build app.main -o app; ./app
+            blood run app.main > out 2>&1; cat out; grep -qx "got hello" out
+        }
         status=0 pids=()
-        for name in plain dev http; do ( $name ) > $name.log 2>&1 & pids+=($!); done
+        for name in plain dev http library; do ( $name ) > $name.log 2>&1 & pids+=($!); done
         for pid in "${pids[@]}"; do wait $pid || status=1; done
-        cat plain.log dev.log http.log
+        cat plain.log dev.log http.log library.log
         exit $status'
 }
 

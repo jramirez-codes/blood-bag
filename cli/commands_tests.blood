@@ -517,3 +517,133 @@ test "without a manifest, a mix of old and new files recovers" {
         assert command_test_run(["check"])? == (0, "up to date\n", "")
     }
 }
+
+const COMMAND_TEST_DEV: str = r#"{"folders": ["assets"], "dev": "devtools/embedded"}"#
+
+priv fn command_test_dev_read(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("/p/devtools/embedded/$name")?
+}
+
+priv fn command_test_dev_write(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("/p/devtools/embedded/$name", text)?
+}
+
+priv fn command_test_dev_remove(name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove("/p/devtools/embedded/$name")?
+}
+
+/// `check` prints `line` alone, and after `gen` it passes.
+priv fn command_test_gen_mends(line: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed } {
+    assert command_test_run(["check"])? == (1, "$line\n", "run blood-bag gen\n")
+    assert command_test_run(["gen"])?.0 == 0
+    assert command_test_run(["check"])? == (0, "up to date\n", "")
+}
+
+test "gen writes the development folder too, and the second time neither" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        let folders = "\"embedded/assets\" and \"devtools/embedded\" (1 embedded, 3 bytes)\n"
+        assert command_test_run(["gen"])? == (0, "wrote 6 files to $folders", "")
+        assert command_test_exists("blood-bag.lock.json")?
+        assert !command_test_exists("dev.blood")?
+        assert command_test_dev_read("dev.blood")?.contains("bag_dev.Sources")
+        assert Manifest.parse(command_test_dev_read("blood-bag.lock.json")?)?.assets.is_empty()
+        assert command_test_run(["gen"])? == (0, "up to date: $folders", "")
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
+    }
+}
+
+test "a refusal in one folder leaves the other untouched" {
+    let foreign = "${COMMAND_TEST_HEADER}mine"
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        std.sys.Fs.make_dir_all("/p/devtools/embedded")?
+        command_test_dev_write("dev.blood", foreign)?
+        let (status, _, err) = command_test_run(["gen"])?
+        assert status == 2 && err.contains("\"devtools/embedded/dev.blood\" is in the way")
+        assert !std.sys.Fs.exists("/p/embedded")?
+    }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        std.sys.Fs.make_dir_all("/p/embedded/assets")?
+        command_test_write("names.blood", foreign)?
+        let (status, _, err) = command_test_run(["gen"])?
+        assert status == 2 && err.contains("\"embedded/assets/names.blood\" is in the way")
+        assert !std.sys.Fs.exists("/p/devtools")?
+    }
+}
+
+test "check reports what differs in the development folder" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+
+        std.sys.write_text("/p/assets/b.txt", "two")?
+        command_test_gen_mends("added    \"b.txt\"")?
+
+        command_test_dev_write("dev.blood", "${COMMAND_TEST_HEADER}edited")?
+        command_test_gen_mends("edited by hand  \"devtools/embedded/dev.blood\"")?
+
+        command_test_dev_remove("dev.blood")?
+        command_test_gen_mends("missing  \"devtools/embedded/dev.blood\"")?
+
+        command_test_dev_remove("blood-bag.lock.json")?
+        command_test_gen_mends("missing  \"devtools/embedded/blood-bag.lock.json\"")?
+
+        command_test_dev_write("other.blood", "")?
+        let line = "unknown  \"devtools/embedded/other.blood\": blood-bag did not make it, so move or delete it\n"
+        assert command_test_run(["check"])? == (1, line.clone(), "")
+        assert command_test_run(["gen"])?.1.starts_with("up to date: ")
+        assert command_test_run(["check"])? == (1, line, "")
+    }
+}
+
+test "a development folder without its lock recovers after an asset is added" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        command_test_dev_remove("blood-bag.lock.json")?
+        std.sys.write_text("/p/assets/b.txt", "two")?
+        assert command_test_run(["gen"])?.0 == 0
+        assert command_test_dev_read("dev.blood")?.contains("b.txt")
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
+    }
+}
+
+test "naming a development folder moves dev.blood out of the output folder" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(r#"{"folders": ["assets"], "dev": true}"#, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        assert command_test_exists("dev.blood")?
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        assert !command_test_exists("dev.blood")?
+        assert command_test_dev_read("dev.blood")?.contains("bag_dev.Sources")
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
+    }
+}
+
+test "new contents of an asset leave the development folder alone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        let before = command_test_dev_read("dev.blood")?
+        command_test_project(COMMAND_TEST_DEV, "two", "")?
+        // names.blood, the data file and the lock of the output folder.
+        assert command_test_run(["gen"])?.1.starts_with("wrote 3 files to ")
+        assert command_test_dev_read("dev.blood")? == before
+    }
+}
+
+test "check says once that gen was stopped, though both folders say so" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_DEV, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        let main = Manifest.parse(command_test_read("blood-bag.lock.json")?)?
+        let old: Option<Manifest> = .Some(Manifest.parse(command_test_read("blood-bag.lock.json")?)?)
+        command_test_write("blood-bag.lock.json", Manifest.write(manifest_unfinished(old, main, [])))?
+        let dev = Manifest.parse(command_test_dev_read("blood-bag.lock.json")?)?
+        command_test_dev_write("blood-bag.lock.json", Manifest.write(manifest_unfinished(.None, dev, [])))?
+        command_test_gen_mends("unfinished: the last blood-bag gen was stopped halfway")?
+    }
+}

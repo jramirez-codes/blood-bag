@@ -116,6 +116,8 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
 }
 ```
 
+`bag_http.url("site.css")?` gives `/site.css?v=<hash>`. Browsers keep the answer to that URL for good, and an edited file gets a new one.
+
 Add it with `--path http --name bag_http`. Blood's `http` asks for many capabilities, and your package has to grant them:
 copy them from the [example](examples/site/package.blood) and the `grants` in [workspace.blood](workspace.blood).
 [examples/site](examples/site) is a whole server in one binary.

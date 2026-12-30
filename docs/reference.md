@@ -32,7 +32,8 @@ is any number of folders. A pattern without `/`, such as `*.map`, matches the fi
 - `blood-bag init [FOLDER]` writes `blood-bag.json`. It doesn't replace one.
 - `blood-bag gen [--define NAME=TEXT]...` writes the code. If nothing changed, it writes nothing. It only replaces or removes files
   it made itself. If it is stopped halfway, run it again. If `blood-bag.lock.json` was deleted, it knows its own files by the
-  checksum in their second line, and refuses to replace one that was edited.
+  checksum in their second line, and refuses to replace one that was edited. Files from before there was a checksum are refused too:
+  move or delete those.
 - `blood-bag check` exits 1 and names each file that was added, changed or removed since `gen`, and each generated file that was
   edited by hand. Values given with `--define` make no difference. It also names `.blood` files in the output folder that `gen`
   didn't make: move or delete those, since `gen` leaves them alone.

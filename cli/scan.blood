@@ -11,6 +11,8 @@ priv struct ScanFolder {
     priv base: str
     /// The resolved output folder.
     priv out_real: str
+    /// The resolved development folder, or `""`.
+    priv dev_real: str
 }
 
 /// What has been found so far.
@@ -32,11 +34,13 @@ pub fn scan(root: str, config: Config) -> Vec<Asset> needs { std.sys.Fs } fails 
     let out_dir = std.path.join(root, config.out)
     // An output folder that doesn't exist yet may not resolve, and then nothing can link into it.
     let out_real = std.sys.Fs.resolve(out_dir) ?? ""
+    // Joined with "", the root itself would be left out.
+    let dev_real = if config.dev_out.is_empty() { "" } else { std.sys.Fs.resolve(std.path.join(root, config.dev_out)) ?? "" }
 
     let found = ScanFound { assets: [], expected: 0, read: 0 }
     for folder in config.folders {
         let base = scan_folder(root, real_root, folder.path)?
-        let here = ScanFolder { path: folder.path.clone(), at: folder.at.clone(), base: base.clone(), out_real: out_real.clone() }
+        let here = ScanFolder { path: folder.path.clone(), at: folder.at.clone(), base: base.clone(), out_real: out_real.clone(), dev_real: dev_real.clone() }
         let open: Vec<str> = [base.clone()]
         scan_walk(config, here, base, "", mut open, mut found)?
     }
@@ -93,6 +97,11 @@ priv fn scan_inside(base: str, path: str) -> bool {
     if base == "." { return !path.starts_with("/") && path != ".." && !path.starts_with("../") }
     if base == "/" { return path.starts_with("/") }
     path == base || path.starts_with("$base/")
+}
+
+/// Whether the resolved path `path` is in a folder that holds generated code.
+priv fn scan_left_out(folder: ScanFolder, path: str) -> bool {
+    (!folder.out_real.is_empty() && scan_inside(folder.out_real, path)) || (!folder.dev_real.is_empty() && scan_inside(folder.dev_real, path))
 }
 
 /// The path relative to the config file of `rel` in the embedded folder `path`.
@@ -161,8 +170,8 @@ priv fn scan_leads_to(pattern: Vec<str>, names: Vec<str>) -> bool {
 /// Adds what the resolved folder `dir`, which is `rel` inside the embedded folder, holds. `open`
 /// has the resolved folders from the embedded one down to `dir`.
 priv fn scan_walk(config: Config, folder: ScanFolder, dir: str, rel: str, mut open: Vec<str>, mut found: ScanFound) needs { std.sys.Fs } fails { Fault } {
-    // `dir` is resolved, so this also finds the output folder below a link to one of its parents.
-    if !folder.out_real.is_empty() && scan_inside(folder.out_real, dir) { return }
+    // `dir` is resolved, so this also finds what is left out below a link to one of its parents.
+    if scan_left_out(folder, dir) { return }
     let here = scan_source(folder.path, rel)
     if open.len() > SCAN_MAX_DEPTH { fail scan_fault("${shown(here)} is nested too deeply") }
     let listing = try {
@@ -185,7 +194,7 @@ priv fn scan_walk(config: Config, folder: ScanFolder, dir: str, rel: str, mut op
     for name in names {
         let below = if rel.is_empty() { name.clone() } else { "$rel/$name" }
         let source = scan_source(folder.path, below)
-        if source == config.out { continue }
+        if source == config.out || source == config.dev_out { continue }
         let embedded = "${folder.at}$below"
         let real = std.path.normalize(std.path.join(dir, name))
         let st = try {
@@ -244,7 +253,7 @@ priv fn scan_link(config: Config, folder: ScanFolder, embedded: str, rel: str, l
         }
         return
     }
-    if !folder.out_real.is_empty() && scan_inside(folder.out_real, target) { return }
+    if scan_left_out(folder, target) { return }
 
     match st.kind {
         .Dir => {

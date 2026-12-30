@@ -36,8 +36,8 @@ is any number of folders. A pattern without `/`, such as `*.map`, matches the fi
   move or delete those.
 - `blood-bag list` shows what `gen` would embed and writes nothing. It needs only the config and the files, so it works before the
   first `gen`. Each line has the path, the size, the stored size, and `compressed` if the file is stored with gzip. The last line has
-  the totals. Sizes are in bytes. The stored size is what the contents take in your program: a text takes its own size, while binary
-  and compressed data are stored as text, 8 characters for 7 bytes. The code and the names around the contents are not counted.
+  the totals. Sizes are in bytes. The stored size is what the contents take in your program: a text up to 8 MiB takes its own
+  size, while longer texts, binary files and compressed data are stored as 8 characters for every 7 bytes. The code and the names around the contents are not counted.
 - `blood-bag check` exits 1 and names each file that was added, changed or removed since `gen`, and each generated file that was
   edited by hand. Values given with `--define` make no difference. It also names `.blood` files in the output folder that `gen`
   didn't make: move or delete those, since `gen` leaves them alone.

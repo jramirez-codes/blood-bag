@@ -25,7 +25,7 @@ priv struct RenderData {
 /// What an embedded file takes in the program.
 @derive(Copy)
 pub struct Stored {
-    /// In bytes: a text as it is, anything else as `literal_pack` writes it.
+    /// In bytes: a text up to `RENDER_TEXT_MAX` as it is, anything else as `literal_pack` writes it.
     pub size: u64
     pub compressed: bool
 }

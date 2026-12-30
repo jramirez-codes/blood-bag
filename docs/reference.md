@@ -140,10 +140,25 @@ bag_http.respond(req, bag_http.Options { prefix: "/static/", index: "", cache_co
 | `prefix` | `"/"` | the part of the URL before the embedded path. Starts and ends with `/` |
 | `index` | `"index.html"` | the file for a folder, `""` for none |
 | `cache_control` | `"no-cache"` | the `Cache-Control` header, `""` for none. A URL with the file's hash has its own, see below |
+| `fallback` | `""` | the embedded path of the page for paths that aren't embedded, `""` for none |
+| `not_found` | `""` | the embedded path of the page sent with a 404, `""` for none |
 
 It answers `GET` and `HEAD` with `Content-Type`, `ETag`, `304`, single byte ranges and, when the browser accepts it, the stored gzip
 form. A path that isn't embedded is a 404. A file is copied into memory for each answer, and `http`
 copies it once more to send it. A text that is stored plain in one piece (up to 8 MiB) skips the first copy.
+
+For a single-page app that routes in the browser:
+
+```blood
+bag_http.respond(req, bag_http.Options { fallback: "index.html", not_found: "404.html" })
+```
+
+- `/users/7` gets `index.html` with status 200, and the app shows the right page. The redirect to a folder with an index comes first.
+- `/app.js` stays a 404 if it isn't embedded: `fallback` never answers a path whose last part has a `.` in it. Nor does it answer a
+  malformed path or one outside `prefix`.
+- The fallback page has `cache_control` even with its hash in `v`, since the URL isn't its own.
+- Every 404 has the page `not_found` as its body, always whole: no `ETag`, `304` or ranges. It has `cache_control` too.
+- If `fallback` isn't embedded, the answer is a 404. If `not_found` isn't, the 404 is a plain one.
 
 ## `bag_http.url`
 

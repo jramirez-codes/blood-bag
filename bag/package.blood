@@ -2,4 +2,6 @@ Package {
     name: "bag"
     version: "0.1.0"
     caps: []
+    // For the tests of `Disk`, which run on files in memory. A package that uses `bag` grants nothing.
+    test_caps: [.Fs]
 }

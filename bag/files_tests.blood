@@ -66,3 +66,38 @@ test "a release build gets no sources" {
     let got = try files_sources(false)
     assert got is .Err(_)
 }
+
+test "disk reads the files as they are now" {
+    let sources = files_sources(true)?
+    provide { std.sys.MemFs, Disk(move sources) } {
+        files_setup()?
+        assert Files.text("index.html")? == "one"
+        assert Files.bytes("logo.png")? == std.bytes.of_str("png")
+        let want: Vec<str> = ["index.html", "logo.png"]
+        assert files_paths(Files.files()?) == want
+        files_write("site/assets/index.html", "two!")?
+        let after = Files.file("index.html")?
+        assert after.text()? == "two!"
+        assert after.len == 4
+        std.sys.Fs.remove("site/assets/index.html")?
+        let one = try Files.file("index.html")
+        assert one is .Err(.Unreadable { .. })
+        let every = try Files.files()
+        assert every is .Err(.Unreadable { .. })
+    }
+}
+test "disk reads no path that is not in its sources" {
+    let sources = files_sources(true)?
+    provide { std.sys.MemFs, Disk(move sources) } {
+        files_setup()?
+        std.sys.Fs.make_dir_all("/etc")?
+        files_write("/etc/passwd", "root")?
+        files_write("site/secret", "secret")?
+        files_write("secret", "secret")?
+        files_write("site/assets/other.txt", "other")?
+        for path in ["../secret", "/etc/passwd", "secret", "other.txt", "assets/other.txt", "assets/index.html", ""] {
+            let got = try Files.file(path)
+            assert got is .Err(.NotFound { .. })
+        }
+    }
+}

@@ -265,3 +265,51 @@ test "every generated file is sealed" {
         assert seal_is_right(output.bytes)
     }
 }
+
+priv fn render_test_folder_config(dev: bool) -> Config {
+    Config { dev_out: "devtools/embedded", ..render_test_config(false, dev) }
+}
+
+test "with a development folder, the output folder holds no dbg" {
+    let outputs = render(render_test_folder_config(true), render_test_sample(), [])?
+    assert render_test_names(outputs) == "index.blood names.blood data_0000.blood "
+    for output in outputs { assert !render_test_text(outputs, output.name).contains("dbg(") }
+}
+
+test "the development folder's file stands alone" {
+    let outputs = render_dev_folder(render_test_folder_config(true), render_test_sample())?
+    assert render_test_names(outputs) == "dev.blood "
+    assert seal_is_right(outputs[0].bytes)
+    let text = render_test_text(outputs, "dev.blood")
+    assert text.contains("\nnamespace app.x_dev\n")
+    assert text.contains("\nconst COUNT: u64 = 2\n")
+    assert text.contains("pub fn disk(move root: str) -> bag_dev.Sources fails { bag_dev.ReleaseBuild } {")
+    assert text.contains("priv fn embedded_path(i: u64) -> str {\n    match i {\n        0 => r#\"index.html\"#\n        _ => r#\"logo.png\"#\n")
+    assert text.contains("        0 => r#\"assets/index.html\"#\n        _ => r#\"assets/logo.png\"#\n")
+    // Nothing of the library, and `bag` only through `bag_dev`.
+    assert !text.contains("app.x.")
+    assert !text.contains("at(i)")
+    assert !text.contains("bag.File") && !text.contains("bag.Error")
+
+    let one = render_dev_folder(render_test_folder_config(true), [render_test_asset("a", b"x")])?
+    let single = render_test_text(one, "dev.blood")
+    assert single.contains("const COUNT: u64 = 1\n")
+    assert single.contains("priv fn embedded_path(_i: u64) -> str { r#\"a\"# }\n")
+    assert !single.contains("match")
+}
+
+test "a hostile path stays inside its literal in the development folder" {
+    let path = "a\"#$${x}\n*/.txt"
+    let outputs = render_dev_folder(render_test_folder_config(true), [render_test_asset(path, b"")])?
+    let text = render_test_text(outputs, "dev.blood")
+    assert text.contains("priv fn embedded_path(_i: u64) -> str { r##\"$path\"## }\n")
+    assert text.contains("priv fn source(_i: u64) -> str { r##\"assets/$path\"## }\n")
+    assert render_test_count(text, path) == 2
+}
+
+test "without a development folder, disk stays in the output folder" {
+    let config = render_test_config(false, true)
+    assert render_dev_folder(config, render_test_sample())?.is_empty()
+    let outputs = render(config, render_test_sample(), [])?
+    assert render_test_text(outputs, "dev.blood").contains("    }\n}\n\npriv fn embedded_path(i: u64) -> str { at(i).path }\n\npriv fn source(")
+}

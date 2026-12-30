@@ -76,10 +76,29 @@ pub fn Manifest.of(assets: Vec<Asset>, outputs: Vec<Output>, values: Vec<Value>)
     Manifest { assets: asset_entries, files: file_entries, values: kept }
 }
 
+/// What `apply` is about to do in one folder, after looking at everything in it.
+pub struct Plan {
+    priv out: str
+    priv dir: str
+    /// Indices into the outputs.
+    priv writes: Vec<u64>
+    priv removes: Vec<str>
+    /// The manifest that stands while files are being changed, if any are.
+    priv marker: Option<Vec<u8>>
+    priv lock: Vec<u8>
+    priv lock_differs: bool
+}
+
 /// Makes the output folder hold `outputs` and `manifest`, and says how many files it wrote or
 /// removed. Nothing is written if any file in the way is not ours. The manifest says which are; without
 /// one, a right checksum does, so that a deleted manifest costs nothing.
 pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u64 needs { std.sys.Fs } fails { Fault } {
+    let found = plan(root, out, outputs, manifest)?
+    carry_out(found, outputs)?
+}
+
+/// Looks at the folder and writes nothing.
+pub fn plan(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> Plan needs { std.sys.Fs } fails { Fault } {
     let dir = manifest_folder(root, out)?
     let old = manifest_old(dir, out)?
     let old_files: Set<str> = Set.new()
@@ -87,7 +106,6 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
         for e in m.files { let _ = old_files.insert(e.name.clone()) }
     }
 
-    // Look at everything first.
     let made: Set<str> = Set.new()
     let writes: Vec<u64> = []
     for i in 0..outputs.len() {
@@ -132,28 +150,38 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
     let lock_label = manifest_label(out, MANIFEST_NAME)
     let lock = std.bytes.of_str(Manifest.write(manifest))
     let lock_differs = if old is .Some(_) { manifest_bytes(lock_path, lock_label)? != lock } else { true }
-    if writes.is_empty() && removes.is_empty() && !lock_differs { return 0 }
+    let marker: Option<Vec<u8>> = if writes.is_empty() && removes.is_empty() {
+        .None
+    } else {
+        .Some(std.bytes.of_str(Manifest.write(manifest_unfinished(old, manifest, leftovers))))
+    }
+    Plan { out: out.clone(), dir, writes, removes, marker, lock, lock_differs }
+}
 
-    try { std.sys.Fs.make_dir_all(dir)? } catch {
-        std.sys.IoError { kind, .. } => fail manifest_io(out, kind)
+/// Does what `plan` found and says how many files it wrote or removed. `outputs` are the ones `plan`
+/// was given.
+pub fn carry_out(plan: Plan, outputs: Vec<Output>) -> u64 needs { std.sys.Fs } fails { Fault } {
+    if plan.writes.is_empty() && plan.removes.is_empty() && !plan.lock_differs { return 0 }
+    let lock_path = std.path.join(plan.dir, MANIFEST_NAME)
+    let lock_label = manifest_label(plan.out, MANIFEST_NAME)
+
+    try { std.sys.Fs.make_dir_all(plan.dir)? } catch {
+        std.sys.IoError { kind, .. } => fail manifest_io(plan.out, kind)
     }
-    if !writes.is_empty() || !removes.is_empty() {
-        let marker = std.bytes.of_str(Manifest.write(manifest_unfinished(old, manifest, leftovers)))
-        manifest_put(lock_path, lock_label, marker)?
-    }
+    if plan.marker is .Some(marker) { manifest_put(lock_path, lock_label, marker)? }
     let count: u64 = 0
-    for i in writes {
-        manifest_put(std.path.join(dir, outputs[i].name), manifest_label(out, outputs[i].name), outputs[i].bytes)?
+    for i in plan.writes {
+        manifest_put(std.path.join(plan.dir, outputs[i].name), manifest_label(plan.out, outputs[i].name), outputs[i].bytes)?
         count += 1
     }
-    for name in removes {
-        try { std.sys.Fs.remove(std.path.join(dir, name))? } catch {
-            std.sys.IoError { kind, .. } => fail manifest_io(manifest_label(out, name), kind)
+    for name in plan.removes {
+        try { std.sys.Fs.remove(std.path.join(plan.dir, name))? } catch {
+            std.sys.IoError { kind, .. } => fail manifest_io(manifest_label(plan.out, name), kind)
         }
         count += 1
     }
-    manifest_put(lock_path, lock_label, lock)?
-    if lock_differs { count += 1 }
+    manifest_put(lock_path, lock_label, plan.lock)?
+    if plan.lock_differs { count += 1 }
     count
 }
 

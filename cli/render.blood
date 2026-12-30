@@ -49,14 +49,29 @@ pub fn render(config: Config, assets: Vec<Asset>, values: Vec<Value>) -> Vec<Out
     if !values.is_empty() {
         out.push(Output { name: VALUES_NAME.clone(), bytes: render_values(ns, values) })
     }
-    if config.dev {
+    if config.dev && config.dev_out.is_empty() {
         out.push(Output { name: "dev.blood", bytes: render_dev(ns, assets) })
     }
-    for output in mut out {
+    render_seal(mut out)
+    out
+}
+
+/// The files of the development folder: none, unless the config names one.
+pub fn render_dev_folder(config: Config, assets: Vec<Asset>) -> Vec<Output> fails { Fault } {
+    if config.dev_out.is_empty() { return [] }
+    render_check(config.ns, [])?
+    // It is another package's file, so it has a namespace of its own and lists the paths itself.
+    let out: Vec<Output> = []
+    out.push(Output { name: "dev.blood", bytes: render_dev_alone("${config.ns}_dev", assets) })
+    render_seal(mut out)
+    out
+}
+
+priv fn render_seal(mut outputs: Vec<Output>) {
+    for output in mut outputs {
         let sealed = seal(output.bytes)
         output.bytes = sealed
     }
-    out
 }
 
 /// The namespace and the names of values go into the code as they are, so they must be
@@ -269,9 +284,32 @@ priv fn render_values(ns: str, values: Vec<Value>) -> Vec<u8> {
     out.into_vec()
 }
 
+/// `dev.blood` in the output folder, where the index has the paths.
 priv fn render_dev(ns: str, assets: Vec<Asset>) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     render_head(mut out, ns)
+    render_disk(mut out)
+    out.push_str("priv fn embedded_path(i: u64) -> str { at(i).path }\n\n")
+    render_sources(mut out, assets)
+    out.into_vec()
+}
+
+/// `dev.blood` in a folder of its own, which names nothing of the library.
+priv fn render_dev_alone(ns: str, assets: Vec<Asset>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    render_head(mut out, ns)
+    render_disk(mut out)
+    out.push_str("const COUNT: u64 = ${assets.len()}\n\n")
+    let paths: Vec<str> = Vec.with_capacity(assets.len())
+    for asset in assets { paths.push(render_literal(asset.path)) }
+    render_switch(mut out, "embedded_path", "str", paths, r#""""#)
+    out.push_byte('\n')
+    render_sources(mut out, assets)
+    out.into_vec()
+}
+
+/// `disk` and what it needs besides `COUNT`, `embedded_path` and `source`.
+priv fn render_disk(mut out: std.bytes.Bytes) {
     out.push_str("""
 
         /// Development mode: gives the layer `bag_dev.Disk` the files below `root`, the folder of
@@ -293,16 +331,18 @@ priv fn render_dev(ns: str, assets: Vec<Asset>) -> Vec<u8> {
             }
         }
 
-        priv fn embedded_path(i: u64) -> str { at(i).path }
-
 
         """)
+}
+
+priv fn render_sources(mut out: std.bytes.Bytes, assets: Vec<Asset>) {
     let arms: Vec<str> = Vec.with_capacity(assets.len())
-    for asset in assets {
-        let literal = std.bytes.Bytes.new()
-        push_text_literal(mut literal, asset.source)
-        arms.push(literal.to_str() ?? r#""""#)
-    }
+    for asset in assets { arms.push(render_literal(asset.source)) }
     render_switch(mut out, "source", "str", arms, r#""""#)
-    out.into_vec()
+}
+
+priv fn render_literal(text: str) -> str {
+    let literal = std.bytes.Bytes.new()
+    push_text_literal(mut literal, text)
+    literal.to_str() ?? r#""""#
 }

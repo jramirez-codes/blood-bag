@@ -323,3 +323,12 @@ test "both folders get the same .gitattributes" {
     assert !render_test_text(outputs, ".gitattributes").contains("\r")
     assert render_test_text(dev, ".gitattributes") == render_test_text(outputs, ".gitattributes")
 }
+
+test "the stored size counts every chunk" {
+    let bytes = render_test_random(bag.MAX_CHUNK + 1)
+    let stored = render_stored(render_test_config(true, false), [render_test_asset("big.bin", bytes)])?
+    assert stored.len() == 1
+    // 1,198,373 for the first chunk of 1,048,576 bytes, and 2 for the last byte.
+    assert stored[0].size == 1_198_375
+    assert !stored[0].compressed
+}

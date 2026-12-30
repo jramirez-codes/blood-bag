@@ -4,12 +4,15 @@ namespace blood_bag
 
 const SEAL_PREFIX: str = "// Checksum: "
 
+/// The same line in a file whose comments start with `#`.
+const SEAL_HASH_PREFIX: str = "# Checksum: "
+
 /// The file with a second line that holds the checksum of all the other lines.
 pub fn seal(bytes: Vec<u8>) -> Vec<u8> {
     let first = seal_line_end(bytes)
     let out = std.bytes.Bytes.new()
     out.push_bytes(bytes.view_of()[0..first])
-    out.push_str("$SEAL_PREFIX${manifest_hash(bytes)}\n")
+    out.push_str("${seal_prefix(bytes)}${manifest_hash(bytes)}\n")
     out.push_bytes(bytes.view_of()[first..])
     out.into_vec()
 }
@@ -19,13 +22,14 @@ pub fn seal(bytes: Vec<u8>) -> Vec<u8> {
 pub fn seal_is_right(bytes: Vec<u8>) -> bool {
     if !manifest_has_header(bytes) { return false }
     let first = seal_line_end(bytes)
+    let prefix = seal_prefix(bytes)
     // The prefix, 64 characters and the newline.
-    let end = first + SEAL_PREFIX.len() + 65
+    let end = first + prefix.len() + 65
     if end > bytes.len() || bytes[end - 1] != '\n' { return false }
     let rest = std.bytes.Bytes.new()
     rest.push_bytes(bytes.view_of()[0..first])
     rest.push_bytes(bytes.view_of()[end..])
-    let line = std.bytes.of_str("$SEAL_PREFIX${manifest_hash(rest.into_vec())}\n")
+    let line = std.bytes.of_str("$prefix${manifest_hash(rest.into_vec())}\n")
     bytes.view_of()[first..end].to_vec() == line
 }
 
@@ -35,4 +39,9 @@ priv fn seal_line_end(bytes: Vec<u8>) -> u64 {
         if bytes[i] == '\n' { return i + 1 }
     }
     bytes.len()
+}
+
+/// How the second line starts, in the comment syntax of the first.
+priv fn seal_prefix(bytes: Vec<u8>) -> str {
+    if !bytes.is_empty() && bytes[0] == '#' { SEAL_HASH_PREFIX.clone() } else { SEAL_PREFIX.clone() }
 }

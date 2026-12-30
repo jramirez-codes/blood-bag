@@ -8,6 +8,10 @@ pub const CONFIG_NAME: str = "blood-bag.json"
 /// The manifest `gen` writes into the output folder. It names every file that `gen` made there.
 pub const MANIFEST_NAME: str = "blood-bag.lock.json"
 
+/// The file `gen` writes so that Git leaves the line endings of generated code alone, and GitHub
+/// collapses it in diffs.
+pub const ATTRIBUTES_NAME: str = ".gitattributes"
+
 /// The generated file for build values, the one file `check` compares without the values themselves.
 pub const VALUES_NAME: str = "values.blood"
 

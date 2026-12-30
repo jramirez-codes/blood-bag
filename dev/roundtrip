@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Embeds awkward files, plain and compressed, builds a program with the result and compares every byte.
 # Then tries `check` after a change of each kind, and `bag` as a dependency fetched with Git.
+# Also checks out a project with core.autocrlf set, which must leave the generated files as they were.
 # Needs ./blood-bag: dev/blood build blood_bag.main --release -o blood-bag
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -62,6 +63,37 @@ checks() { # one change at a time, on a small project
     grep -qx '// mine' "$app/embedded/files/index.blood" || { echo "the edit is gone" >&2; return 1; }
     rm "$app/embedded/files/index.blood"
     dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
+}
+
+autocrlf() { # a checkout that turns LF into CRLF leaves the generated code as gen wrote it
+    local app=$1/app name
+    mkdir -p "$app/files"
+    git init -q "$app"
+    printf 'Package { name: "app" }\n' > "$app/package.blood"
+    printf '{ "folders": ["files"] }\n' > "$app/blood-bag.json"
+    printf 'one\ntwo\n' > "$app/files/a.txt"
+    printf 'one\r\ntwo\r\n' > "$app/files/b.txt"
+    # The embedded files themselves are the user's to protect: gen only looks after what it writes.
+    printf 'files/** -text\n' > "$app/.gitattributes"
+    # Nothing protects this one, which shows that Git does change line endings here.
+    printf 'one\ntwo\n' > "$app/control.txt"
+    dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
+    cp -r "$app/embedded" "$1/before"
+    git -C "$app" config core.autocrlf true
+    git -C "$app" add -A
+    git -C "$app" -c user.name=test -c user.email=test@localhost commit -qm app
+    rm -r "$app/embedded" "$app/files" "$app/control.txt"
+    git -C "$app" checkout -q -- .
+    grep -q $'\r' "$app/control.txt" || { echo "git changed no line endings, so this shows nothing" >&2; return 1; }
+    diff -r "$1/before" "$app/embedded"
+    dev/blood --sh "cd $app && $root/blood-bag check"
+    for name in index.blood blood-bag.lock.json .gitattributes; do
+        local attributes
+        attributes=$(git -C "$app" check-attr text linguist-generated -- "embedded/files/$name")
+        grep -qx "embedded/files/$name: text: unset" <<< "$attributes"
+        grep -qx "embedded/files/$name: linguist-generated: set" <<< "$attributes"
+    done
+    [ -z "$(git -C "$app" status --porcelain)" ] || { git -C "$app" status --porcelain >&2; return 1; }
 }
 
 fetched() { # projects of their own, outside any workspace, that fetch the packages from a Git URL
@@ -210,5 +242,6 @@ finish() {
 }
 finish
 start fetched fetched "$work/fetched"
+start autocrlf autocrlf "$work/autocrlf"
 finish
 exit "$failed"

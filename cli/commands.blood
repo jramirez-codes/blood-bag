@@ -129,6 +129,8 @@ priv fn command_gen(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys
     let assets = scan(root, config)?
     let outputs = render(config, assets, values)?
     let dev_outputs = render_dev_folder(config, assets)?
+    leave_theirs(root, config.out, mut outputs)?
+    if !config.dev_out.is_empty() { leave_theirs(root, config.dev_out, mut dev_outputs)? }
     let manifest = Manifest.of(assets, outputs, values)
     let count = if config.dev_out.is_empty() {
         apply(root, config.out, outputs, manifest)?
@@ -191,6 +193,7 @@ priv fn command_check(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     }
 
     let outputs = render(config, assets, values)?
+    leave_theirs(root, config.out, mut outputs)?
     let changes = compare(root, config.out, outputs, Manifest.of(assets, outputs, values))?
     if !same_names && !changes.contains(.Stale) {
         changes.push(.Stale)
@@ -218,6 +221,7 @@ priv fn command_check_dev(root: str, config: Config, assets: Vec<Asset>, mut cha
         changes.push(.Missing(manifest_label(config.dev_out, MANIFEST_NAME)))
     } else {
         let outputs = render_dev_folder(config, assets)?
+        leave_theirs(root, config.dev_out, mut outputs)?
         for change in compare(root, config.dev_out, outputs, Manifest.of([], outputs, []))? {
             let repeated = change is .Stale | .Unfinished && changes.contains(change)
             if !repeated { changes.push(change.clone()) }

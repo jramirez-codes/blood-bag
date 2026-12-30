@@ -138,11 +138,11 @@ test "the sample gives the expected names, index and data" {
         pub const T0: str = r#"<h1>$$hi</h1>
         "#
 
-        const B1_0: [u8; 5] = b"\\x89PNG\\x00"
+        const B1_0: str = r#"\u{9}\u{21}9:\u{4}\u{0}"#
 
         pub fn visit_1(chunk: u64, sink: [u8] -> ()) {
             match chunk {
-                0 => sink(B1_0[..])
+                0 => bag.lend(B1_0, sink)
                 _ => {}
             }
         }
@@ -225,13 +225,13 @@ test "a file is split after 1 MiB and data files after 8 MiB of source" {
     assert render_test_count(render_test_text(two, "data_0000.blood"), "const B0_") == 2
     assert render_test_text(two, "names.blood").contains("count: 2,")
 
-    let double: Vec<u8> = Vec.filled(2 * bag.MAX_CHUNK, 0xff)
-    let split = render(render_test_config(false, false), [render_test_asset("a", double)], [])?
+    let large: Vec<u8> = Vec.filled(8 * bag.MAX_CHUNK, 0xff)
+    let split = render(render_test_config(false, false), [render_test_asset("a", large)], [])?
     assert render_test_names(split) == "index.blood names.blood data_0000.blood data_0001.blood "
     let last = render_test_text(split, "data_0001.blood")
-    assert render_test_count(last, "const B0_") == 1
+    assert render_test_count(last, "const B0_") == 2
     assert last.contains("pub fn visit_0(")
-    assert last.contains("namespace app.x.data\n\nconst B0_1:")
+    assert last.contains("namespace app.x.data\n\nconst B0_6:")
 }
 
 test "a hostile name stays in its comment and its literal" {

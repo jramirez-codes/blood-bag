@@ -17,7 +17,9 @@ A Blood library, and the command that generates code for it, which embed files i
 - A `.blood` file over 16 MiB is refused. A random byte costs about 2.9 bytes of source, so split over several files well before that.
 - `const T: str = r###"..."###` takes megabytes (4 MB built in 0.5 s). It is verbatim: `$`, `{`, `\` need no escape. Pick more `#` than the text holds.
 - A function can't return a `[u8]` view of a constant (`view_escapes`), but it can return a `str` constant, pass `X[..]` to a closure, or copy into a `Vec<u8>`.
-- 1 MB of random bytes: 1.4 s for a release build. 4 MB in four chunks: 3.4 s. The binary grows by the size of the data.
+- A byte literal costs `check` about 450 bytes of memory per byte (8 MiB: 3.7 GB). A `str` costs next to nothing, so binary data is
+  stored as text, 7 bits in each character: `literal_pack` in `cli/`, `bag.lend` in `bag/`.
+- As byte literals, 1 MB of random bytes: 1.4 s for a release build. 4 MB in four chunks: 3.4 s. The binary grows by the size of the data.
 - Many calls to one large `match` whose arms hold a function pointer make `check` take minutes. Hence one function per file in `names.blood`.
 - `dbg` calls `Show` in a development build only. The generated `disk` relies on it to refuse release builds.
 - Limits and bugs, with the programs that show them: `docs/blood-findings.md`.

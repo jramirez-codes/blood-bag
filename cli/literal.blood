@@ -1,8 +1,6 @@
 // Literals for the generated code. Nothing that goes through here can end its literal or comment.
 namespace blood_bag
 
-const LITERAL_HEX: [u8; 16] = b"0123456789abcdef"
-
 /// The most characters of a path that a doc comment shows.
 const LITERAL_COMMENT: u64 = 200
 
@@ -47,28 +45,30 @@ priv fn literal_push_hashes(mut out: std.bytes.Bytes, count: u64) {
     }
 }
 
-/// Appends `bytes` as `b"..."`: printable ASCII as itself, every other byte as `\xHH`.
-pub fn push_bytes_literal(mut out: std.bytes.Bytes, bytes: [u8]) {
-    out.push_str(r#"b""#)
-    let plain: u64 = 0
-    for i in 0..bytes.len() {
-        let c = bytes[i]
-        if c >= ' ' && c <= '~' && c != '"' && c != '\\' { continue }
-        if plain < i { out.push_bytes(bytes[plain..i]) }
-        plain = i + 1
-        if c == '"' {
-            out.push_str(r#"\""#)
-        } else if c == '\\' {
-            out.push_str(r#"\\"#)
-        } else {
-            // The four bytes `\xHH` as one little-endian word.
-            let high = LITERAL_HEX[(c >> 4).to_u64()].to_u32()
-            let low = LITERAL_HEX[(c & 15).to_u64()].to_u32()
-            out.push_u32_le(0x785c | (high << 16) | (low << 24))
+/// Appends `bytes` as text for `bag.lend`: 7 bits in each character, lowest first, so 8 characters
+/// for 7 bytes.
+priv fn literal_pack(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let whole = bytes.len() / 7 * 7
+    let at: u64 = 0
+    while at < whole {
+        let word: u64 = 0
+        for j in 0u64..7 {
+            word = word | (bytes[at + j].to_u64() << (8 * j))
         }
+        for j in 0u64..8 {
+            out.push_byte(((word >> (7 * j)) & 127).to_u8())
+        }
+        at += 7
     }
-    out.push_bytes(bytes[plain..])
-    out.push_byte('"')
+    let rest = bytes.len() - whole
+    if rest == 0 { return }
+    let word: u64 = 0
+    for j in 0u64..rest {
+        word = word | (bytes[whole + j].to_u64() << (8 * j))
+    }
+    for j in 0u64..rest + 1 {
+        out.push_byte(((word >> (7 * j)) & 127).to_u8())
+    }
 }
 
 /// Appends `path` for a one-line comment: every character that isn't printable ASCII, and the

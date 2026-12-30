@@ -3,6 +3,21 @@
 Limits and bugs of Blood that shaped blood-bag, each with the smallest program that shows it. All were seen on Blood 0.0.28,
 x86_64 Linux, in the container of `dev/blood`. None has been reported to the Blood project.
 
+## A byte literal takes hundreds of times its size in memory to compile
+
+```blood
+namespace m
+
+// 1,048,576 random bytes, as `\xHH` or printable ASCII. Eight of these, each in its own file.
+const B0: [u8; 1048576] = b"\x89\x00..."
+```
+
+- **Expected:** memory in proportion to the source, as for `const T: str = r#"..."#`: 290 MB for 8 MiB of text.
+- **Happened:** `blood check` peaks at 1.9 GB for 4 MiB of random bytes and at 3.7 GB for 8 MiB, so about 450 bytes for each. A
+  literal inside a function costs the same. A project with 32.5 MB of mixed files needed 8 GB or more, and was killed on a CI machine.
+- **In blood-bag:** binary data is stored as text, 7 bits in each character, and unpacked a chunk at a time. That project now peaks
+  at 1.1 GB. Binary files take a seventh more room in the program.
+
 ## `blood check` slows down steeply when many calls reach one big `match` with function pointers
 
 ```blood

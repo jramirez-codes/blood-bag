@@ -150,21 +150,22 @@ priv fn render_chunks(
 ) {
     let count = (stored.len() + bag.MAX_CHUNK - 1) / bag.MAX_CHUNK
     let item = std.bytes.Bytes.new()
+    let packed = std.bytes.Bytes.new()
     for j in 0..count {
         let from = j * bag.MAX_CHUNK
         let to = std.num.min(from + bag.MAX_CHUNK, stored.len())
         item.clear()
-        // Every byte takes four characters at most.
-        item.reserve((to - from) * 4 + 64)
-        item.push_str("const B${i}_${j}: [u8; ${to - from}] = ")
-        push_bytes_literal(mut item, stored[from..to])
+        packed.clear()
+        literal_pack(mut packed, stored[from..to])
+        item.push_str("const B${i}_${j}: str = ")
+        literal_raw(mut item, packed.view_of())
         item.push_byte('\n')
         render_place(mut data, item.view_of(), j == 0)
     }
 
     data.current.push_str("\npub fn visit_${i}(chunk: u64, sink: [u8] -> ()) {\n    match chunk {\n")
     for j in 0..count {
-        data.current.push_str("        ${j} => sink(B${i}_${j}[..])\n")
+        data.current.push_str("        ${j} => bag.lend(B${i}_${j}, sink)\n")
     }
     data.current.push_str("        _ => {}\n    }\n}\n")
     entries.push_str("        body: .Chunks { count: ${count}, visit: ${ns}.data.visit_${i} }\n")

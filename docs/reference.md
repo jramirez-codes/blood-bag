@@ -61,7 +61,7 @@ A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text` and `
 | Call | Gives |
 |---|---|
 | `f.text()`, `f.bytes()` | as above |
-| `f.each_chunk { chunk => .. }` | the contents, at most 1 MiB at a time, straight from the binary. A compressed file comes unpacked, in one piece |
+| `f.each_chunk { chunk => .. }` | the contents, a binary file at most 1 MiB at a time. A compressed file comes unpacked, in one piece |
 | `f.range(from, to)` | a part of the contents |
 | `f.stored()` | the contents as they are stored, which for a file with `gzip` is gzip |
 
@@ -89,7 +89,10 @@ form. A path that isn't embedded is a 404. A file is copied into memory for each
 
 ## Limits
 
-- **The binary grows** by the size of the files, as stored.
+- **The binary grows** by the size of the files, as stored. Binary files take a seventh more, since they are stored as text: Blood
+  needs far too much memory to compile byte literals.
+- **Git must not change line endings** in the generated code, since it holds your files as they are. If you use `autocrlf`, add
+  `embedded/** -text` to `.gitattributes`. `blood-bag check` notices if it happened.
 - **Blood files inside an embedded folder** are loaded as your own code. List the folder in `package.blood`:
   `unloaded: ["assets/*"]`.
 - **Compressed files are unpacked at every call.** Keep the result if you need it often.

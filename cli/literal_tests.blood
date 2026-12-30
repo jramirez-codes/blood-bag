@@ -6,12 +6,6 @@ priv fn literal_test_text(text: str) -> str {
     out.to_str() ?? "invalid"
 }
 
-priv fn literal_test_bytes(bytes: [u8]) -> str {
-    let out = std.bytes.Bytes.new()
-    push_bytes_literal(mut out, bytes)
-    out.to_str() ?? "invalid"
-}
-
 priv fn literal_test_comment(path: str) -> str {
     let out = std.bytes.Bytes.new()
     literal_comment(mut out, path)
@@ -32,29 +26,27 @@ test "a text literal keeps its text as it is" {
     assert literal_test_text("a\r\nb\\n") == "r#\"a\r\nb\\n\"#"
 }
 
-test "a byte literal escapes all but printable ASCII" {
-    assert literal_test_bytes([]) == "b\"\""
+priv fn literal_test_pack(bytes: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    literal_pack(mut out, bytes)
+    out.into_vec()
+}
+
+test "packed bytes are 7-bit text, 8 characters for 7 bytes, and unpack to the same" {
+    let want: Vec<u8> = [0x7f, 0x01]
+    assert literal_test_pack([0xff]) == want
     let all: Vec<u8> = []
-    let expected = "b\""
-    let digits = "0123456789abcdef"
-    for i in 0u64..256 {
-        let c = i.to_u8()
-        all.push(c)
-        if c == '"' {
-            expected.push("\\\"")
-        } else if c == '\\' {
-            expected.push("\\\\")
-        } else if c >= ' ' && c <= '~' {
-            expected.push(std.text.from_utf8_slice([c]) ?? "")
-        } else {
-            expected.push("\\x")
-            expected.push(digits[i / 16..i / 16 + 1])
-            expected.push(digits[i % 16..i % 16 + 1])
+    for i in 0u64..600 {
+        let packed = literal_test_pack(all)
+        assert packed.len() == (all.len() * 8 + 6) / 7
+        for c in packed {
+            assert c < 128
         }
+        let back: Vec<u8> = []
+        bag.lend(packed) { chunk => back.push_bytes(chunk) }
+        assert back == all
+        all.push((i * 167 % 256).to_u8())
     }
-    expected.push("\"")
-    assert literal_test_bytes(all) == expected
-    assert literal_test_bytes(b"\x00\x1f \x7f\xff$") == r#"b"\x00\x1f \x7f\xff$""#
 }
 
 test "a comment is one line of printable ASCII without backticks" {

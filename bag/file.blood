@@ -1,6 +1,6 @@
 namespace bag
 
-/// The largest array constant Blood accepts, so the largest chunk that generated code holds.
+/// The most bytes that a chunk of an embedded file holds.
 pub const MAX_CHUNK: u64 = 1_048_576
 
 /// Why a file could not be given. No call in this package traps on a path or on contents.
@@ -20,7 +20,7 @@ pub enum Error {
 pub enum Body {
     /// Text held as one constant. Handing it out copies nothing.
     Text(str)
-    /// `count` constants of at most `MAX_CHUNK` bytes each. `visit(i, sink)` lends chunk `i` to `sink`.
+    /// `count` chunks of at most `MAX_CHUNK` bytes each. `visit(i, sink)` lends chunk `i` to `sink`.
     Chunks { count: u64, visit: fn(u64, [u8] -> ()) -> () }
     /// Bytes read from disk in development mode.
     Owned(Vec<u8>)
@@ -70,8 +70,36 @@ pub fn File.from_bytes(move path: str, move bytes: Vec<u8>) -> File {
     }
 }
 
-/// Lends the contents as they are stored, a chunk at a time, without copying. For a file with
-/// `gzip` set these are the compressed bytes.
+/// Unpacks a chunk of generated code and lends its bytes to `sink`. Blood needs hundreds of times the
+/// size of a byte literal in memory to compile it, and next to nothing for text. So a chunk is text:
+/// each character holds 7 bits, lowest first, and 8 characters hold 7 bytes.
+pub fn lend(text: [u8], sink: [u8] -> ()) {
+    let whole = text.len() / 8 * 8
+    let out: Vec<u8> = Vec.with_capacity(text.len() / 8 * 7 + 7)
+    let at: u64 = 0
+    while at < whole {
+        let word: u64 = 0
+        for j in 0u64..8 {
+            word = word | ((text[at + j].to_u64() & 127) << (7 * j))
+        }
+        for j in 0u64..7 {
+            out.push(((word >> (8 * j)) & 255).to_u8())
+        }
+        at += 8
+    }
+    let rest = text.len() - whole
+    let word: u64 = 0
+    for j in 0u64..rest {
+        word = word | ((text[whole + j].to_u64() & 127) << (7 * j))
+    }
+    for j in 0u64..rest * 7 / 8 {
+        out.push(((word >> (8 * j)) & 255).to_u8())
+    }
+    sink(out)
+}
+
+/// Lends the contents as they are stored, a chunk at a time, so that only one chunk is in memory at
+/// once. For a file with `gzip` set these are the compressed bytes.
 pub fn File.each_stored(f: File, sink: [u8] -> ()) {
     match f.body {
         .Text(text) => sink(text)
@@ -107,8 +135,8 @@ pub fn File.text(f: File) -> str fails { Error } {
     std.text.from_utf8(f.bytes()?) catch { _ => fail Error.Corrupt { path: f.path.clone() } }
 }
 
-/// Lends the contents a chunk at a time, unpacked if they were compressed. A file stored plain is
-/// lent from the binary itself, with no copy.
+/// Lends the contents a chunk at a time, so that only `MAX_CHUNK` bytes are in memory at once. A
+/// compressed file is unpacked and lent in one piece.
 pub fn File.each_chunk(f: File, sink: [u8] -> ()) fails { Error } {
     if !f.gzip {
         f.each_stored(sink)

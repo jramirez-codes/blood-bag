@@ -239,8 +239,8 @@ test "a range cuts across chunk borders and to the length of the file" {
     }
 }
 
-test "a range of a big file is that slice of its contents" {
-    let f = file_big()
+/// Checks ranges of a file that holds the big file's contents.
+priv fn file_check_ranges(f: File) fails { Error } {
     let whole = file_big_want()
     let m = MAX_CHUNK
     let max = std.u64.MAX
@@ -262,6 +262,10 @@ test "a range of a big file is that slice of its contents" {
         let hi = std.num.clamp(r.1, lo, FILE_BIG)
         assert f.range(r.0, r.1)? == whole.view_of()[lo..hi].to_vec()
     }
+}
+
+test "a range of a big file is that slice of its contents" {
+    file_check_ranges(file_big())?
 }
 
 test "only the chunks that hold bytes of a range are touched" {
@@ -383,4 +387,188 @@ test "a folder holds what is below it and not its namesakes" {
     assert !is_under("css", "css/")
     assert is_under("css", "")
     assert is_under("css/a", "")
+}
+
+/// Chunk `i` of the big file as a gzip member of its own.
+priv fn file_piece(i: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    file_big_chunk(i) { chunk => out.push_bytes(std.compress.gzip.compress(chunk)) }
+    out
+}
+
+priv fn file_piece_visit(chunk: u64, sink: [u8] -> ()) { sink(file_piece(chunk)) }
+
+priv fn file_piece_visit_second(chunk: u64, sink: [u8] -> ()) {
+    assert chunk == 1
+    file_piece_visit(chunk, sink)
+}
+
+priv fn file_in_pieces(len: u64, count: u64, visit: fn(u64, [u8] -> ()) -> ()) -> File {
+    let f = file_make(len, true, .Chunks { count, visit })
+    f.pieces = true
+    f
+}
+
+test "a file in pieces reads as its contents and is one gzip stream as stored" {
+    let f = file_in_pieces(FILE_BIG, 3, file_piece_visit)
+    let want = file_big_want()
+    let text = std.text.from_utf8_slice(want)?
+    file_check_contents(f, text, f.stored())?
+    assert std.compress.gzip.decompress(f.stored(), FILE_BIG)? == want
+    let sizes: Vec<u64> = []
+    f.each_chunk { piece => sizes.push(piece.len()) }?
+    let expected: Vec<u64> = [MAX_CHUNK, MAX_CHUNK, 5]
+    assert sizes == expected
+}
+
+test "a range of a file in pieces is that slice of its contents" {
+    file_check_ranges(file_in_pieces(FILE_BIG, 3, file_piece_visit))?
+}
+
+test "a range of a file in pieces unpacks only the pieces it touches" {
+    let want = file_big_want()
+    let second = file_in_pieces(FILE_BIG, 3, file_piece_visit_second)
+    assert second.range(MAX_CHUNK + 1, MAX_CHUNK + 9)? == want.view_of()[MAX_CHUNK + 1..MAX_CHUNK + 9].to_vec()
+    let none = file_in_pieces(FILE_BIG, 3, file_visit_never)
+    assert none.range(7, 7)?.len() == 0
+    assert none.range(9, 2)?.len() == 0
+    assert none.range(FILE_BIG, std.u64.MAX)?.len() == 0
+}
+
+priv fn file_whole_visit(chunk: u64, sink: [u8] -> ()) {
+    let bytes: Vec<u8> = Vec.filled(MAX_CHUNK, if chunk == 0 { 'a' } else { 'b' })
+    sink(std.compress.gzip.compress(bytes))
+}
+
+test "a file of two whole pieces and an empty file in pieces" {
+    let two = file_in_pieces(2 * MAX_CHUNK, 2, file_whole_visit)
+    let sizes: Vec<u64> = []
+    two.each_chunk { piece => sizes.push(piece.len()) }?
+    let expected: Vec<u64> = [MAX_CHUNK, MAX_CHUNK]
+    assert sizes == expected
+    let edge: Vec<u8> = ['a', 'b']
+    assert two.range(MAX_CHUNK - 1, MAX_CHUNK + 1)? == edge
+    assert two.bytes()?.len() == 2 * MAX_CHUNK
+
+    let empty = file_in_pieces(0, 0, file_visit_never)
+    assert empty.bytes()?.len() == 0
+    assert empty.text()? == ""
+    assert file_lent(empty)?.len() == 0
+    assert empty.range(0, std.u64.MAX)?.len() == 0
+}
+
+test "an old single stream in several chunks gives a range across a chunk border" {
+    let f = file_make(file_long().len(), true, .Chunks { count: 2, visit: file_visit_packed })
+    let want = std.bytes.of_str(file_long())
+    let cut = MAX_CHUNK - 30
+    let end = std.num.min(cut + 40, want.len())
+    assert f.range(cut, cut + 40)? == want.view_of()[cut..end].to_vec()
+}
+
+priv fn file_packed_b(n: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.filled(n, 'b')
+    std.compress.gzip.compress(bytes)
+}
+
+/// The big file in pieces with something wrong in piece 1.
+priv fn file_bad_piece(how: u64, sink: [u8] -> ()) {
+    let member = file_piece(1)
+    let n = member.len()
+    match how {
+        0 => {
+            member[n / 2] = member[n / 2] ^ 255
+            sink(member)
+        }
+        1 => sink(member.view_of()[0..n - 4])
+        2 => sink(member.view_of()[0..0])
+        3 => sink(file_packed_b(MAX_CHUNK - 1))
+        4 => sink(file_packed_b(MAX_CHUNK + 1))
+        5 => sink(file_piece(2))
+        6 => {}
+        _ => {
+            sink(member)
+            sink(member)
+        }
+    }
+}
+
+priv fn file_bad_flipped(chunk: u64, sink: [u8] -> ()) {
+    if chunk == 1 { file_bad_piece(0, sink) } else { file_piece_visit(chunk, sink) }
+}
+
+priv fn file_bad_short(chunk: u64, sink: [u8] -> ()) {
+    if chunk == 1 { file_bad_piece(1, sink) } else { file_piece_visit(chunk, sink) }
+}
+
+priv fn file_bad_empty(chunk: u64, sink: [u8] -> ()) {
+    if chunk == 1 { file_bad_piece(2, sink) } else { file_piece_visit(chunk, sink) }
+}
+
+priv fn file_bad_less(chunk: u64, sink: [u8] -> ()) {
+    if chunk == 1 { file_bad_piece(3, sink) } else { file_piece_visit(chunk, sink) }
+}
+
+priv fn file_bad_more(chunk: u64, sink: [u8] -> ()) {
+    if chunk == 1 { file_bad_piece(4, sink) } else { file_piece_visit(chunk, sink) }
+}
+
+/// Pieces 1 and 2, whose lengths differ, swapped.
+priv fn file_bad_swapped(chunk: u64, sink: [u8] -> ()) {
+    match chunk {
+        1 => file_bad_piece(5, sink)
+        2 => file_piece_visit(1, sink)
+        _ => file_piece_visit(chunk, sink)
+    }
+}
+
+priv fn file_bad_silent(chunk: u64, sink: [u8] -> ()) {
+    if chunk == 1 { file_bad_piece(6, sink) } else { file_piece_visit(chunk, sink) }
+}
+
+priv fn file_bad_twice(chunk: u64, sink: [u8] -> ()) {
+    if chunk == 1 { file_bad_piece(7, sink) } else { file_piece_visit(chunk, sink) }
+}
+
+priv fn file_check_bad_piece(visit: fn(u64, [u8] -> ()) -> ()) {
+    let f = file_in_pieces(FILE_BIG, 3, visit)
+    let bytes = try f.bytes()
+    assert bytes is .Err(.Corrupt { .. })
+    let text = try f.text()
+    assert text is .Err(.Corrupt { .. })
+    let sizes: Vec<u64> = []
+    let lent = try f.each_chunk { piece => sizes.push(piece.len()) }
+    assert lent is .Err(.Corrupt { .. })
+    let expected: Vec<u64> = [MAX_CHUNK]
+    assert sizes == expected
+    let part = try f.range(MAX_CHUNK, MAX_CHUNK + 1)
+    assert part is .Err(.Corrupt { .. })
+    let head: Vec<u8> = ['0', '1']
+    let first = try f.range(0, 2)
+    assert first is .Ok(got) && got == head
+}
+
+test "a damaged piece is Corrupt, and the pieces before it still read" {
+    file_check_bad_piece(file_bad_flipped)
+    file_check_bad_piece(file_bad_short)
+    file_check_bad_piece(file_bad_empty)
+    file_check_bad_piece(file_bad_less)
+    file_check_bad_piece(file_bad_more)
+    file_check_bad_piece(file_bad_swapped)
+    file_check_bad_piece(file_bad_silent)
+    file_check_bad_piece(file_bad_twice)
+}
+
+test "a count or length that doesn't fit a file in pieces is Corrupt" {
+    file_check_corrupt(file_in_pieces(FILE_BIG, 2, file_visit_never))
+    file_check_corrupt(file_in_pieces(FILE_BIG, 4, file_visit_never))
+    file_check_corrupt(file_in_pieces(0, 3, file_visit_never))
+    file_check_corrupt(file_in_pieces(std.u64.MAX, 3, file_visit_never))
+    let empty = try file_in_pieces(std.u64.MAX, 3, file_visit_never).range(0, 0)
+    assert empty is .Err(.Corrupt { .. })
+}
+
+test "pieces changes nothing for an owned body" {
+    let f = file_make(FILE_HELLO.len(), true, .Owned(file_pack(FILE_HELLO)))
+    f.pieces = true
+    file_check_contents(f, FILE_HELLO, file_pack(FILE_HELLO))?
 }

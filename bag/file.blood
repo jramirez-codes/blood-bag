@@ -21,7 +21,8 @@ pub enum Body {
     /// Text held as one constant. Handing it out copies nothing.
     Text(str)
     /// `count` chunks of exactly `MAX_CHUNK` bytes each, but for the last, which can be shorter.
-    /// `File.range` relies on it. `visit(i, sink)` lends chunk `i` to `sink`.
+    /// `File.range` relies on it. `visit(i, sink)` lends chunk `i` to `sink`. If `File.pieces` is set, these
+    /// sizes hold for the contents, not for the chunks.
     Chunks { count: u64, visit: fn(u64, [u8] -> ()) -> () }
     /// Bytes read from disk in development mode.
     Owned(Vec<u8>)
@@ -128,6 +129,11 @@ pub fn File.stored(f: File) -> Vec<u8> {
 
 /// The contents, copied into one `Vec`, unpacked if they were compressed.
 pub fn File.bytes(f: File) -> Vec<u8> fails { Error } {
+    if f.gzip && f.pieces && f.body is .Chunks { count, visit } {
+        let out: Vec<u8> = []
+        each_piece(f, count, visit, 0, f.len) { piece => out.push_bytes(piece) }?
+        return out
+    }
     let stored = f.stored()
     if !f.gzip { return stored }
     let out = std.compress.gzip.decompress(stored, f.len) catch { _ => fail Error.Corrupt { path: f.path.clone() } }
@@ -143,8 +149,13 @@ pub fn File.text(f: File) -> str fails { Error } {
 }
 
 /// Lends the contents a chunk at a time, so that only `MAX_CHUNK` bytes are in memory at once. A
-/// compressed file is unpacked and lent in one piece.
+/// compressed file in `pieces` is unpacked a piece at a time: when it fails, the pieces before the damaged
+/// one have been lent. Any other compressed file is unpacked whole and lent at once.
 pub fn File.each_chunk(f: File, sink: [u8] -> ()) fails { Error } {
+    if f.gzip && f.pieces && f.body is .Chunks { count, visit } {
+        each_piece(f, count, visit, 0, f.len, sink)?
+        return
+    }
     if !f.gzip {
         f.each_stored(sink)
         return
@@ -164,8 +175,45 @@ priv fn each_touched(count: u64, from: u64, to: u64, visit: (u64, u64, u64) -> (
     }
 }
 
+/// Lends the bytes from `from` up to `to` of a compressed file in `pieces`, unpacking one touched piece at
+/// a time.
+priv fn each_piece(
+    f: File,
+    count: u64,
+    visit: fn(u64, [u8] -> ()) -> (),
+    from: u64,
+    to: u64,
+    sink: [u8] -> (),
+) fails { Error } {
+    let pieces = f.len / MAX_CHUNK + std.num.min(f.len % MAX_CHUNK, 1)
+    if count != pieces { fail Error.Corrupt { path: f.path.clone() } }
+    let bad = false
+    each_touched(count, from, std.num.min(to, f.len)) { i, lo, hi =>
+        if !bad {
+            let want = std.num.min(MAX_CHUNK, f.len - i * MAX_CHUNK)
+            let piece: Vec<u8> = []
+            let calls: u64 = 0
+            visit(i) { member =>
+                calls += 1
+                if calls == 1 {
+                    let unpacked = try std.compress.gzip.decompress_into(member, want, mut piece)
+                    if unpacked is .Err(_) { bad = true }
+                }
+            }
+            if calls != 1 || piece.len() != want { bad = true }
+            if !bad {
+                let end = std.num.min(hi, want)
+                // Blood refuses a view of `piece` itself, which the closure above writes to.
+                let whole = std.mem.take(mut piece)
+                sink(whole[lo..end])
+            }
+        }
+    }
+    if bad { fail Error.Corrupt { path: f.path.clone() } }
+}
+
 /// The bytes from `from` up to `to`, both cut to the length of the file. Of a file in chunks that isn't
-/// compressed, only the chunks that hold some of these bytes are visited.
+/// compressed, or that is compressed in `pieces`, only the chunks that hold some of these bytes are visited.
 pub fn File.range(f: File, from: u64, to: u64) -> Vec<u8> fails { Error } {
     let out: Vec<u8> = []
     if !f.gzip && f.body is .Chunks { count, visit } {
@@ -175,6 +223,10 @@ pub fn File.range(f: File, from: u64, to: u64) -> Vec<u8> fails { Error } {
                 if lo < end { out.push_bytes(chunk[lo..end]) }
             }
         }
+        return out
+    }
+    if f.gzip && f.pieces && f.body is .Chunks { count, visit } {
+        each_piece(f, count, visit, from, to) { part => out.push_bytes(part) }?
         return out
     }
     let at: u64 = 0

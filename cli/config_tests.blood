@@ -96,7 +96,7 @@ test "config: invalid JSON names the place" {
 
 test "config: unknown key and key given twice" {
     assert config_test_refused_key(r#""extra": 1"#, r#"unknown key "extra""#)
-    assert config_test_refused_key(r#""a\nb": 1"#, r#""a\u{10}b""#)
+    assert config_test_refused_key(r#""a\nb": 1"#, r#""a\u{a}b""#)
     assert config_test_refused_key(r#""dev": true, "d\u0065v": false"#, r#"key "dev" is given twice"#)
     assert config_test_refused(r#"{"folders": [{"path": "a", "to": "b"}]}"#, r#""folders": unknown key "to""#)
     assert config_test_refused(r#"{"folders": [{"path": "a", "path": "b"}]}"#, r#"key "path" is given twice"#)

@@ -18,3 +18,7 @@ jobs:
       - run: dev/blood test
       - run: dev/blood build blood_bag.main --release -o blood-bag
       - run: ./blood-bag --version
+      - run: ../../blood-bag check
+        working-directory: examples/site
+      - run: dev/example
+      - run: dev/roundtrip

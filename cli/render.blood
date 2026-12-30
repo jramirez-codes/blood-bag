@@ -269,11 +269,11 @@ priv fn render_dev(ns: str, assets: Vec<Asset>) -> Vec<u8> {
     render_head(mut out, ns)
     out.push_str("""
 
-        /// Development mode: gives the layer `bag.Disk` the files below `root`, the folder of
+        /// Development mode: gives the layer `bag_dev.Disk` the files below `root`, the folder of
         /// `blood-bag.json`. Fails in a release build, where the compiler also warns `dbg_in_release`.
-        pub fn disk(move root: str) -> bag.Sources fails { bag.ReleaseBuild } {
+        pub fn disk(move root: str) -> bag_dev.Sources fails { bag_dev.ReleaseBuild } {
             let seen = dbg(DevBuild { on: std.sync.Atomic.new(false) })
-            bag.Sources.new(seen.on.load(.SeqCst), root, COUNT, embedded_path, source)?
+            bag_dev.Sources.new(seen.on.load(.SeqCst), root, COUNT, embedded_path, source)?
         }
 
         /// `dbg` shows its value in a development build only, and that switches this on.

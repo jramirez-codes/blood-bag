@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Builds the example, starts it in an empty folder, and checks what it answers.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build
+dev/blood build site.main --release -o build/site
+dev/blood --sh '
+set -euo pipefail
+binary=$PWD/build/site
+cd "$(mktemp -d)"
+"$binary" & server=$!
+trap "kill $server" EXIT
+url=http://127.0.0.1:8080
+for _ in $(seq 50); do curl -s -o /dev/null $url/ && break; sleep 0.1; done
+check() { # check NAME WANTED GOT
+    if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAILED: $1: wanted $2, got $3"; exit 1; fi
+}
+hash() { sha256sum | cut -d" " -f1; }
+status() { curl -s -o /dev/null -w "%{http_code}" "$@"; }
+files='"$PWD"'/examples/site/assets
+check "page" "$(hash < $files/index.html)" "$(curl -s $url/ | hash)"
+check "style sheet, compressed" "$(hash < $files/site.css)" "$(curl -s --compressed $url/site.css | hash)"
+check "image" "$(hash < $files/img/bag.png)" "$(curl -s $url/img/bag.png | hash)"
+check "range" "$(head -c 100 $files/img/bag.png | tail -c 10 | hash)" "$(curl -s -r 90-99 $url/img/bag.png | hash)"
+etag=$(curl -s -D - -o /dev/null $url/ | tr -d "\r" | grep -i "^etag:" | cut -d" " -f2)
+check "not modified" 304 "$(status -H "If-None-Match: $etag" $url/)"
+check "HEAD" 200 "$(status -I $url/)"
+check "missing" 404 "$(status $url/nope)"
+check "outside" 404 "$(status --path-as-is $url/../../etc/passwd)"
+check "encoded" 404 "$(status --path-as-is $url/%2e%2e/%2e%2e/etc/passwd)"
+check "POST" 405 "$(status -X POST $url/)"
+'

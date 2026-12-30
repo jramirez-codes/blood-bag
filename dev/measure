@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Reports build time, binary size and start time with 1, 5 and 20 MB embedded, plain and compressed,
+# as a Markdown table. Needs ./blood-bag. Takes about a minute: the builds run one at a time.
+#
+# Half of the bytes are random (like images) and half are text that packs well (like scripts).
+# "Build" is a release build with an empty cache. "Start" is the median of 21 runs of a program that
+# reads one embedded file, process start included.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+[ -x blood-bag ] || { echo "build blood-bag first" >&2; exit 2; }
+work=build/measure
+rm -rf "$work"
+mkdir -p "$work"
+
+prepare() { # prepare NAME MEGABYTES COMPRESS
+    local dir=$work/$1
+    mkdir -p "$dir/app/files"
+    cp -r bag "$dir/bag"
+    printf 'Workspace {\n    members: ["bag", "app"]\n}\n' > "$dir/workspace.blood"
+    printf 'Package {\n    name: "app"\n    entry: "app.main"\n    caps: [.Stdio]\n    deps: [Dep { name: "bag" }]\n}\n' > "$dir/app/package.blood"
+    printf 'namespace app\n\npub fn main() -> u8 fails { bag.Error } {\n    provide { std.sys.Host } { std.sys.Stdio.eprintln("${files.text("hello.txt")?}") }\n    0\n}\n' > "$dir/app/main.blood"
+    printf '{ "folders": ["files"], "compress": %s }\n' "$3" > "$dir/app/blood-bag.json"
+    echo hello > "$dir/app/files/hello.txt"
+    [ "$2" = 0 ] || python3 -I - "$dir/app/files" "$2" <<'EOF'
+import random, sys
+folder, size = sys.argv[1], int(sys.argv[2]) * 1_000_000 // 2
+rng = random.Random(size)
+open(folder + "/random.bin", "wb").write(rng.randbytes(size))
+words = ["function", "return", "const", "value", "=>", "{", "}", "(item)", "window", "\n"]
+text = " ".join(rng.choices(words, k=size // 4))
+open(folder + "/script.js", "w").write(text[:size])
+EOF
+}
+
+rows=()
+for size in 0 1 5 20; do
+    for kind in plain compressed; do
+        [ "$size-$kind" != 0-compressed ] || continue
+        name=$size-$kind
+        prepare "$name" "$size" "$([ $kind = compressed ] && echo true || echo false)"
+        dev/blood --sh "set -e; cd $work/$name/app; $root/blood-bag gen >&2
+            t0=\$(date +%s%N); XDG_CACHE_HOME=\$(mktemp -d) HOME=\$(mktemp -d) blood build app.main -o app >&2; t1=\$(date +%s%N)
+            for i in \$(seq 21); do a=\$(date +%s%N); ./app 2>/dev/null; b=\$(date +%s%N); echo \$((b - a)); done | sort -n | sed -n 11p
+            echo \$((t1 - t0)); stat -c %s app" > "$work/$name.txt" 2> "$work/$name.log" || { cat "$work/$name.log" >&2; exit 1; }
+        { read -r start; read -r build; read -r bytes; } < "$work/$name.txt"
+        rows+=("$(awk -v s="$size" -v k="$kind" -v b="$build" -v n="$bytes" -v t="$start" \
+            'BEGIN { printf "| %s | %s | %.1f s | %.2f MB | %.1f ms |", s == 0 ? "nothing" : s " MB", s == 0 ? "" : k, b / 1e9, n / 1e6, t / 1e6 }')")
+    done
+done
+echo "$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//'), $(uname -sm), Blood $(dev/blood --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1) in Docker, $(date +%Y-%m-%d)"
+echo
+echo "| Embedded | Stored | Build | Binary | Start |"
+echo "|---|---|---|---|---|"
+printf '%s\n' "${rows[@]}"

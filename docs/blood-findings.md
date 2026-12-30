@@ -105,7 +105,28 @@ test "no real file is touched" {
 
 - **Expected:** it runs, since `std.sys.MemFs` reaches nothing outside the program.
 - **Happened:** `service_wiring`: "cannot provide `app.Disk`: package does not declare capability `.Fs`".
-- **In blood-bag:** `bag` says `test_caps: [.Fs]`, which holds for its own tests only. `caps` stays `[]`.
+- **In blood-bag:** the layer is in a package of its own, `bag_dev`, that declares `.Fs`. The next entry is the reason.
+
+## A fetched package needs a capability for a layer that nobody uses
+
+```blood
+// The package `notes`, with caps: [], fetched with `blood pkg add file:///path/to/notes`
+namespace notes
+
+pub fn one() -> u64 { 1 }
+
+pub service Notes { fn read() -> str; }
+
+pub layer Disk: Notes needs { std.sys.Fs } {
+    fn read() -> str { std.sys.Fs.read_text("note") ?? "" }
+}
+```
+
+- **Expected:** a program that only calls `notes.one()` checks. The layer takes `Fs` from whoever provides it, and the guide says
+  that `caps` doesn't block what a caller passes in `needs`.
+- **Happened:** `service_wiring`: "`notes.Disk` needs `std.sys.Fs` (`.Fs`), which its external package was not granted". The same
+  code as a member of one workspace checks, so it only shows once the package is fetched.
+- **In blood-bag:** development mode is `bag_dev`, a package of its own. `bag` has no layer that needs anything.
 
 ## Not pinned down: `UseUninit` for a value whose field is assigned in branches
 

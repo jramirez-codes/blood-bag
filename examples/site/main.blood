@@ -1,0 +1,32 @@
+namespace site
+
+/// Serves the embedded files. A request that no route matches still reaches `handle`, so none is needed.
+pub layer Site: http.App needs { bag.Files } {
+    fn routes(mut _b: http.RouterBuilder) {}
+    fn handle(mut req: http.Request) -> http.Response { bag_http.respond(req) }
+}
+
+/// The port in `PORT`, or 8080.
+fn port() -> u16 needs { std.sys.Env } {
+    let wanted = std.num.parse_u64(std.sys.Env.var("PORT") ?? "8080") ?? 8080
+    if wanted > 0 && wanted < 65_536 { wanted.to_u16() } else { 8080 }
+}
+
+/// The server to ship: every file is in the binary.
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, assets.Embedded, Site } {
+        let at = port()
+        std.sys.Stdio.eprintln("http://127.0.0.1:$at (built from ${assets.values.COMMIT})")
+        http.serve(at)?
+    }
+    0
+}
+
+namespace site.dev
+
+/// The same server for development, run from this folder with `blood run --dev site.dev.main`:
+/// it reads the files from disk, so that an edit shows when you reload the page.
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, bag_dev.ReleaseBuild } {
+    provide { std.sys.Host, bag_dev.Disk(assets.disk(".")?), site.Site } { http.serve(site.port())? }
+    0
+}

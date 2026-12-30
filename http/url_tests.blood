@@ -1,0 +1,209 @@
+namespace bag_http
+
+const URL_TEST_IMMUTABLE: str = "public, max-age=31536000, immutable"
+
+/// `site.css` with the given contents, as after an edit in development mode.
+layer UrlTestEdited(move text: str): bag.Files {
+    fn file(path: str) -> bag.File fails { bag.Error } {
+        if path != "site.css" { fail bag.Error.NotFound { path: path.clone() } }
+        respond_test_file(path, std.bytes.of_str(text))
+    }
+
+    fn files() -> Vec<bag.File> { [] }
+}
+
+/// A file without a hash.
+layer UrlTestUnhashed: bag.Files {
+    fn file(path: str) -> bag.File fails { bag.Error } {
+        let file = respond_test_file(path, std.bytes.of_str("x"))
+        file.hash = ""
+        file
+    }
+
+    fn files() -> Vec<bag.File> { [] }
+}
+
+priv fn url_test_url(path: str, prefix: str = "/") -> str fails { bag.Error } {
+    provide { RespondTestFiles } { url(path, Options { prefix: prefix.clone() })? }
+}
+
+priv fn url_test_prefixed(method: http.Method, target: str, headers: str = "") -> http.Response {
+    provide { RespondTestFiles, RespondPrefixApp } { http.call(method, target, headers) }
+}
+
+/// The paths of `RespondTestFiles` that can be served, with their contents.
+priv fn url_test_files() -> Vec<(str, Vec<u8>)> {
+    let bin: Vec<u8> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 255]
+    [
+        ("index.html", std.bytes.of_str(RESPOND_PAGE)),
+        ("docs/index.html", std.bytes.of_str("docs")),
+        ("a b.txt", std.bytes.of_str("space")),
+        ("café.json", std.bytes.of_str("{}")),
+        ("%70", std.bytes.of_str("percent")),
+        ("style.css", std.bytes.of_str(RESPOND_CSS)),
+        ("data.bin", move bin),
+        ("empty.txt", []),
+    ]
+}
+
+/// Asserts that `res` is what `/index.html` without a query answers to the same headers.
+priv fn url_test_assert_plain(res: http.Response, plain: http.Response) {
+    assert res.status == plain.status
+    assert res.content_type == plain.content_type
+    assert res.headers == plain.headers
+    assert res.body.len() == plain.body.len()
+    assert res.body.as_bytes() == plain.body.as_bytes()
+}
+
+test "url gives the escaped path under the prefix with the hash" {
+    let page = respond_hash(RESPOND_PAGE)
+    assert url_test_url("index.html")? == "/index.html?v=$page"
+    assert url_test_url("index.html", "/static/")? == "/static/index.html?v=$page"
+    assert url_test_url("docs/index.html")? == "/docs/index.html?v=${respond_hash("docs")}"
+    assert url_test_url("a b.txt")? == "/a%20b.txt?v=${respond_hash("space")}"
+    assert url_test_url("café.json")? == "/caf%C3%A9.json?v=${respond_hash("{}")}"
+    assert url_test_url("%70")? == "/%2570?v=${respond_hash("percent")}"
+    let missing = try url_test_url("nothing")
+    assert missing is .Err(bag.Error.NotFound { .. })
+}
+
+test "a URL from url serves its file for good" {
+    for (path, bytes) in url_test_files() {
+        let res = respond_get(url_test_url(path)?)
+        assert res.status == 200
+        assert res.body.as_bytes() == bytes.view_of()
+        assert respond_has(res, "Cache-Control", URL_TEST_IMMUTABLE)
+        let under = url_test_prefixed(http.Method.Get, url_test_url(path, "/static/")?)
+        assert under.status == 200
+        assert under.body.as_bytes() == bytes.view_of()
+        assert respond_has(under, "Cache-Control", URL_TEST_IMMUTABLE)
+    }
+}
+
+test "HEAD on a URL from url has the headers of GET" {
+    for (path, _) in url_test_files() {
+        let target = url_test_url(path)?
+        let get = respond_get(target)
+        let head = respond_head(target)
+        assert head.status == 200
+        assert respond_has(head, "Cache-Control", URL_TEST_IMMUTABLE)
+        assert head.headers == get.headers
+    }
+}
+
+test "a range, a 304 and the gzip form are immutable too" {
+    let page = url_test_url("index.html")?
+    let part = respond_get(page, "Range: bytes=0-1")
+    assert part.status == 206
+    assert respond_has(part, "Cache-Control", URL_TEST_IMMUTABLE)
+    let matching = "If-None-Match: \"${respond_hash(RESPOND_PAGE)}\""
+    for res in [respond_get(page, matching), respond_head(page, matching)] {
+        assert res.status == 304
+        assert respond_has(res, "Cache-Control", URL_TEST_IMMUTABLE)
+    }
+    let packed = respond_get(url_test_url("style.css")?, "Accept-Encoding: gzip")
+    assert packed.status == 200
+    assert respond_has(packed, "Content-Encoding", "gzip")
+    assert respond_has(packed, "Vary", "Accept-Encoding")
+    assert respond_has(packed, "Cache-Control", URL_TEST_IMMUTABLE)
+}
+
+test "any other v changes nothing" {
+    let hash = respond_hash(RESPOND_PAGE)
+    let short: str = hash[0..hash.len() - 1]
+    let upper = std.text.ascii_upper_str(hash)
+    assert upper != hash
+    let queries: Vec<str> = [
+        "v=", "v", "v=nope", "v=$short", "v=${hash}0", "v=$upper", "v=${respond_hash("docs")}",
+        "V=$hash", "x=$hash", "v=nope&v=$hash",
+    ]
+    let plain = respond_get("/index.html")
+    assert respond_has(plain, "Cache-Control", "no-cache")
+    for query in queries {
+        url_test_assert_plain(respond_get("/index.html?$query"), plain)
+    }
+}
+
+test "a wrong v on a range, a 304 or a HEAD is no-cache" {
+    let matching = "If-None-Match: \"${respond_hash(RESPOND_PAGE)}\""
+    let part = respond_get("/index.html?v=nope", "Range: bytes=0-1")
+    assert part.status == 206
+    assert respond_has(part, "Cache-Control", "no-cache")
+    for res in [respond_get("/index.html?v=nope", matching), respond_head("/index.html?v=nope", matching)] {
+        assert res.status == 304
+        assert respond_has(res, "Cache-Control", "no-cache")
+    }
+    let head = respond_head("/index.html?v=nope")
+    assert head.status == 200
+    assert respond_has(head, "Cache-Control", "no-cache")
+}
+
+test "a query with a bad escape or bad UTF-8 is never immutable" {
+    let hash = respond_hash(RESPOND_PAGE)
+    // `http` refuses a bad escape itself, before `respond` is called.
+    let bad = respond_get("/index.html?v=%zz")
+    assert bad.status == 400
+    assert respond_lacks(bad, "Cache-Control")
+    let before = respond_get("/index.html?a=%zz&v=$hash")
+    assert before.status == 400
+    assert respond_lacks(before, "Cache-Control")
+    // A well-formed escape of bytes that aren't UTF-8 reaches `respond`.
+    url_test_assert_plain(respond_get("/index.html?v=%ff"), respond_get("/index.html"))
+}
+
+test "without a Cache-Control of its own, a wrong v has none" {
+    let res = url_test_prefixed(http.Method.Get, "/static/index.html?v=nope")
+    assert res.status == 200
+    assert respond_lacks(res, "Cache-Control")
+}
+
+test "other query fields beside the right v don't matter" {
+    let hash = respond_hash(RESPOND_PAGE)
+    for query in ["a=1&v=$hash", "v=$hash&a=1", "&&v=$hash"] {
+        assert respond_has(respond_get("/index.html?$query"), "Cache-Control", URL_TEST_IMMUTABLE)
+    }
+}
+
+test "only an answer about the file itself is kept for good" {
+    let hash = respond_hash("docs")
+    let moved = respond_get("/docs?v=$hash")
+    assert moved.status == 301
+    assert respond_has(moved, "Location", "/docs/?v=$hash")
+    assert respond_lacks(moved, "Cache-Control")
+
+    let page = url_test_url("index.html")?
+    let answers: Vec<(http.Response, u16)> = [
+        (respond_get("/nothing?v=$hash"), 404),
+        (respond_get(page, "If-Match: \"old\""), 412),
+        (respond_get(url_test_url("data.bin")?, "Range: bytes=10-"), 416),
+        (respond_get("/broken?v=$hash"), 500),
+        (provide { RespondTestFiles, RespondTestApp } { http.call(http.Method.Post, page) }, 405),
+    ]
+    for (res, status) in answers {
+        assert res.status == status
+        assert respond_lacks(res, "Cache-Control")
+    }
+}
+
+test "an edited file gets a new URL, and the old one is no longer immutable" {
+    let old_text = "a { color: red; }"
+    let new_text = "a { color: blue; }"
+    let old = provide { UrlTestEdited(move old_text) } { url("site.css")? }
+    provide { UrlTestEdited(new_text.clone()), RespondTestApp } {
+        let new = url("site.css")?
+        assert old != new
+        let stale = http.call(http.Method.Get, old)
+        assert stale.status == 200
+        assert respond_text(stale) == new_text
+        assert respond_has(stale, "Cache-Control", "no-cache")
+        assert respond_has(http.call(http.Method.Get, new), "Cache-Control", URL_TEST_IMMUTABLE)
+    }
+}
+
+test "a file without a hash is never immutable" {
+    provide { UrlTestUnhashed, RespondTestApp } {
+        let res = http.call(http.Method.Get, "/x.txt?v=")
+        assert res.status == 200
+        assert respond_has(res, "Cache-Control", "no-cache")
+    }
+}

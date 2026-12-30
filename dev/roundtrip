@@ -94,16 +94,38 @@ pub fn main() -> u8 {
 EOF
     # The nearest workspace.blood would be ours, so these run where only the projects are mounted.
     image=$(docker images --format '{{.Repository}}:{{.Tag}}' blood-bag-dev | head -1)
-    docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/$dir:/work" -v "$root/blood-bag:/usr/local/bin/blood-bag:ro" -w /work "$image" bash -c '
-        set -e
+    cat > "$dir/grants" <<'EOF'
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+EOF
+    # Blood allows a local URL for a dependency of a dependency only with this switch.
+    docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e BLOOD_PKG_ALLOW_LOCAL=1 \
+        -v "$root/$dir:/work" -v "$root/blood-bag:/usr/local/bin/blood-bag:ro" -w /work "$image" bash -c '
         url='"$url"' rev='"$rev"'
-        http="Clock,Fs,Net,Process,Random,Scheduler"
         add() { blood pkg add "$url" --rev "$rev" --path "$@"; }
-        cd plain; add bag; blood-bag gen; blood check; blood run app.main -- 1
-        cd ../dev; add bag; add disk --name bag_dev --caps Fs; blood-bag gen; blood check
-        blood build app.main -o release; if ./release; then echo "development mode ran in a release build"; exit 1; fi
-        echo edited > files/hello.txt; blood run --dev app.main 2>&1 | tee out; grep -qx edited out
-        cd ../http; add bag; add http --name bag_http --caps "$http"; blood-bag gen; blood check; blood run app.main'
+        plain() { set -e; cd plain; add bag; blood-bag gen; blood check; blood run app.main -- 1; }
+        dev() {
+            set -e; cd dev; add bag; add disk --name bag_dev --caps Fs; blood-bag gen; blood check
+            blood build app.main -o release
+            if ./release; then echo "development mode ran in a release build"; return 1; fi
+            echo edited > files/hello.txt; blood run --dev app.main > out 2>&1; cat out; grep -qx edited out
+        }
+        http() {
+            set -e; cd http; add bag
+            sed -i "\$d" package.blood; cat ../grants >> package.blood
+            blood pkg add http --caps Clock,Fs,Net,Process,Random,Scheduler
+            add http --name bag_http --caps Clock,Fs,Net,Process,Random,Scheduler
+            blood-bag gen; blood check; blood run app.main
+        }
+        status=0 pids=()
+        for name in plain dev http; do ( $name ) > $name.log 2>&1 & pids+=($!); done
+        for pid in "${pids[@]}"; do wait $pid || status=1; done
+        cat plain.log dev.log http.log
+        exit $status'
 }
 
 pids=()

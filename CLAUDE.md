@@ -7,7 +7,10 @@ A Blood library, and the command that generates code for it, which embed files i
 ## Layout
 - `bag/`: the library users depend on. `caps: []`, no FFI, no dependencies but std. It must stay that small.
 - `cli/`: package `blood_bag`, the `blood-bag` command. Caps: Fs, Env, Stdio. Never Net or Process.
-- Anything needing `http` is a member of its own, so that nobody pays for it who doesn't serve files.
+- `http/`: package `bag_http`, for serving. `disk/`: package `bag_dev`, for development mode. They are members of their own so that
+  nobody pays for them who doesn't use them: Blood asks for the capabilities of every layer in a fetched package, used or not.
+- `examples/site/`: its generated code is committed. After a change to the generator, build `blood-bag` and run `gen` there.
+- `dev/`: `roundtrip`, `readme` and `example` are tests that CI runs. `measure` gives the table in the README.
 
 ## Measured on Blood 0.0.28 (x86_64 Linux)
 - `const X: [u8; N] = b"..."` works up to 1,048,576 bytes; above that: `invalid_const_expression`. `const X: [u8] = ...` is refused.
@@ -15,6 +18,9 @@ A Blood library, and the command that generates code for it, which embed files i
 - `const T: str = r###"..."###` takes megabytes (4 MB built in 0.5 s). It is verbatim: `$`, `{`, `\` need no escape. Pick more `#` than the text holds.
 - A function can't return a `[u8]` view of a constant (`view_escapes`), but it can return a `str` constant, pass `X[..]` to a closure, or copy into a `Vec<u8>`.
 - 1 MB of random bytes: 1.4 s for a release build. 4 MB in four chunks: 3.4 s. The binary grows by the size of the data.
+- Many calls to one large `match` whose arms hold a function pointer make `check` take minutes. Hence one function per file in `names.blood`.
+- `dbg` calls `Show` in a development build only. The generated `disk` relies on it to refuse release builds.
+- Limits and bugs, with the programs that show them: `docs/blood-findings.md`.
 Measure again before relying on anything else, and write what you find here.
 
 ## Rules for the code

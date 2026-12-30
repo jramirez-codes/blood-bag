@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs the README's steps in a project of its own: the commands and code of "Start", and the code of
+# "API", "Serve over HTTP", "Development mode" and "Build details". Needs ./blood-bag.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -x blood-bag ] || { echo "build blood-bag first" >&2; exit 2; }
+work=build/readme
+rm -rf "$work"
+python3 -I - "$work" <<'EOF'
+import os, re, sys
+work = sys.argv[1]
+readme = open("README.md").read()
+def block(heading):
+    section = re.split(r"\n## ", readme.split("\n## " + heading + "\n")[1])[0]
+    return re.search(r"```blood\n(.*?)```", section, re.S)[1]
+def write(path, text):
+    os.makedirs(os.path.dirname(f"{work}/{path}"), exist_ok=True)
+    open(f"{work}/{path}", "w").write(text)
+caps = ".Clock, .Fs, .Net, .Process, .Random, .Scheduler"
+grants = re.search(r"    grants: \[.*?\n    \]\n", open("workspace.blood").read(), re.S)[0]
+write("workspace.blood", 'Workspace {\n    members: ["app", "more", "bag", "disk", "http"]\n' + grants + "}\n")
+write("app/package.blood", 'Package {\n    name: "app"\n    entry: "app.main"\n    deps: [Dep { name: "bag" }]\n}\n')
+write("app/main.blood", block("Start"))
+# The other sections, as one program with the namespace `more` in place of `app`.
+write("more/package.blood", 'Package {\n    name: "more"\n    deps: [\n        Dep { name: "bag" }\n        Dep { name: "bag_dev", caps: [.Fs] }\n'
+      f'        Dep {{ name: "bag_http", caps: [{caps}] }}\n        Dep {{ name: "http", source: .Blood, caps: [{caps}] }}\n    ]\n}}\n')
+write("more/blood-bag.json", '{ "folders": ["assets"], "namespace": "more.assets", "dev": true, "values": { "commit": "unknown" } }\n')
+def own(code): return re.sub(r"\bassets\.", "more.assets.", code)
+api = [line.split("//")[0].rstrip() for line in block("API").splitlines()]
+api = [re.sub(r"^(?!let )(?!$)", "let _ = ", line) for line in api]
+api = "\n".join("    " + line if line else "" for line in api).replace("=> .. }", "=> let _ = chunk.len() }").replace("let _ = logo.each_chunk", "logo.each_chunk")
+write("more/main.blood", "namespace more\n\nfn api() -> u64 fails { bag.Error } {\n" + own(api) + "\n    more.assets.values.COMMIT.len()\n}\n\n"
+      'fn serve() needs { bag.Files } fails { bag.Error } {\n    let _ = api()?\n    let _ = bag.Files.text("index.html")?\n}\n\n'
+      + own(block("Serve over HTTP")) + "\n" + own(block("Development mode")).replace("app.", "more."))
+for app in "app", "more":
+    write(f"{app}/assets/index.html", "<h1>hi</h1>\n")
+    write(f"{app}/assets/logo.png", "png")
+    write(f"{app}/assets/css/site.css", "p { }\n")
+EOF
+cp -r bag disk http "$work"
+cp package.lock "$work"
+dev/blood --sh "set -e; PATH=\$PATH:$PWD
+    cd $work/app; blood-bag init assets; blood-bag gen; blood-bag check
+    cd ../more; blood-bag gen --define commit=$(git rev-parse HEAD)
+    cd ..; blood pkg fetch; blood check; blood run app.main 2>&1 | tee out; grep -q '12 and 3 bytes' out
+    cd more; blood run --dev more.dev.main"

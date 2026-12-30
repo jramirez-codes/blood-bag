@@ -245,3 +245,32 @@ test "scan: the output folder is left out below a link to its parent" {
         assert scan_test_run(".", r#"{"folders": ["w"], "out": "gen/assets"}"#).contains("no file to embed")
     }
 }
+
+test "scan: the development folder is left out, also through links" {
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("devtools/embedded/index.blood", "2")?
+        scan_test_put("devtools/other", "3")?
+        std.sys.Fs.symlink("devtools/embedded/index.blood", "link")?
+        std.sys.Fs.symlink("devtools/embedded", "folder")?
+        let got = scan_test_run(".", r#"{"folders": ["."], "dev": "devtools/embedded"}"#)
+        assert got == "a<a=1;devtools/other<devtools/other=3;"
+    }
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("gen/dev/index.blood", "2")?
+        std.sys.Fs.symlink("gen", "x")?
+        assert scan_test_run(".", r#"{"folders": ["."], "dev": "gen/dev"}"#) == "a<a=1;"
+    }
+}
+
+test "scan: without a development folder nothing more is left out" {
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("devtools/b", "2")?
+        std.sys.Fs.symlink("devtools", "x")?
+        let want = "a<a=1;devtools/b<devtools/b=2;x/b<x/b=2;"
+        assert scan_test_run(".", r#"{"folders": ["."], "dev": true}"#) == want
+        assert scan_test_run(".", r#"{"folders": ["."]}"#) == want
+    }
+}

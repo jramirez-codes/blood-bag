@@ -44,11 +44,11 @@ checks() { # one change at a time, on a small project
     echo one > "$app/files/a.txt"
     echo two > "$app/files/b.txt"
     dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
-    local before after
-    before=$(find "$app/embedded" -type f -printf '%p %T@\n' | sort)
+    touch "$1/mark"
     dev/blood --sh "cd $app && $root/blood-bag gen"
-    after=$(find "$app/embedded" -type f -printf '%p %T@\n' | sort)
-    [ "$before" = "$after" ] || { echo "gen wrote files though nothing had changed" >&2; return 1; }
+    local newer
+    newer=$(find "$app/embedded" -type f -newer "$1/mark")
+    [ -z "$newer" ] || { echo "gen wrote files though nothing had changed" >&2; return 1; }
     echo three > "$app/files/c.txt"; expect "$1" 'added'; rm "$app/files/c.txt"
     echo 2 > "$app/files/b.txt"; expect "$1" 'changed'; echo two > "$app/files/b.txt"
     mv "$app/files/b.txt" "$app/b"; expect "$1" 'removed'; mv "$app/b" "$app/files/b.txt"
@@ -57,7 +57,7 @@ checks() { # one change at a time, on a small project
 }
 
 fetched() { # projects of their own, outside any workspace, that fetch the packages from a Git URL
-    local dir=$1 rev url=file:///work/clone image
+    local dir=$1 rev url=file:///work/clone image tmp= script status=0
     rev=$(git rev-parse HEAD)
     git clone -q --no-local "$root" "$dir/clone"
     for app in plain dev http; do
@@ -92,8 +92,6 @@ pub fn main() -> u8 {
     }
 }
 EOF
-    # The nearest workspace.blood would be ours, so these run where only the projects are mounted.
-    image=$(docker images --format '{{.Repository}}:{{.Tag}}' blood-bag-dev | head -1)
     cat > "$dir/grants" <<'EOF'
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
@@ -102,9 +100,14 @@ EOF
     ]
 }
 EOF
-    # Blood allows a local URL for a dependency of a dependency only with this switch.
-    docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e BLOOD_PKG_ALLOW_LOCAL=1 \
-        -v "$root/$dir:/work" -v "$root/blood-bag:/usr/local/bin/blood-bag:ro" -w /work "$image" bash -c '
+    # The nearest workspace.blood would be ours, so these run where only the projects are mounted,
+    # or, without Docker, in a copy of them outside the repository.
+    if [ -n "${BLOOD_BAG_NATIVE:-}" ]; then
+        tmp=$(cd "$(mktemp -d)" && pwd -P) # macOS's temporary folder is behind a link
+        cp -R "$root/$dir/." "$tmp"
+        url=file://$tmp/clone
+    fi
+    script='
         url='"$url"' rev='"$rev"'
         add() { blood pkg add "$url" --rev "$rev" --path "$@"; }
         plain() { set -e; cd plain; add bag; blood-bag gen; blood check; blood run app.main -- 1; }
@@ -116,7 +119,7 @@ EOF
         }
         http() {
             set -e; cd http; add bag
-            sed -i "\$d" package.blood; cat ../grants >> package.blood
+            sed "\$d" package.blood > p; cat ../grants >> p; mv p package.blood
             blood pkg add http --caps Clock,Fs,Net,Process,Random,Scheduler
             add http --name bag_http --caps Clock,Fs,Net,Process,Random,Scheduler
             blood-bag gen; blood check; blood run app.main
@@ -126,6 +129,16 @@ EOF
         for pid in "${pids[@]}"; do wait $pid || status=1; done
         cat plain.log dev.log http.log
         exit $status'
+    # Blood allows a local URL for a dependency of a dependency only with this switch.
+    if [ -n "$tmp" ]; then
+        (cd "$tmp" && PATH=$root:$PATH BLOOD_PKG_ALLOW_LOCAL=1 BLOOD_TOOLCHAIN=local BLOOD_TOOLCHAIN_AUTO=0 \
+            bash -c "$script") || status=$?
+        rm -rf "$tmp"
+        return "$status"
+    fi
+    image=$(docker images --format '{{.Repository}}:{{.Tag}}' blood-bag-dev | head -1)
+    docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e BLOOD_PKG_ALLOW_LOCAL=1 \
+        -v "$root/$dir:/work" -v "$root/blood-bag:/usr/local/bin/blood-bag:ro" -w /work "$image" bash -c "$script"
 }
 
 pids=()

@@ -15,7 +15,7 @@ It sits next to your `package.blood`. Only `folders` is required. A key that doe
 | `namespace` | the folder's name | the namespace of the generated code |
 | `out` | `embedded/<namespace>` | where the generated code goes |
 | `compress` | `false` | store a file with gzip when that saves at least a tenth and 512 bytes |
-| `dev` | `false` | generate `disk`, for development mode. Keep it off in a library, see [Limits](#limits) |
+| `dev` | `false` | generate `disk`, for development mode. `true` puts it into `out`. A library that others fetch needs a folder instead, see [below](#development-mode-in-a-library) |
 | `max_total_mb` | `64` | refuse to embed more than this in total, up to 4096 |
 | `values` | `{}` | the build details and what they are without a `--define` |
 
@@ -73,6 +73,34 @@ A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text` and `
 
 Text means valid UTF-8 without a NUL byte.
 
+## Development mode in a library
+
+Blood refuses `dbg` in a fetched package, and `disk` needs it. So in a library that others fetch, `"dev": true` breaks `blood check` for
+everyone who uses it. Name a folder in another member of your workspace instead. Who fetches the library doesn't get that member:
+
+```
+blood-bag.json       run blood-bag here
+workspace.blood      members: ["lib", "devtools"]
+lib/                 the library that others fetch, with files/ and embedded/assets/
+devtools/            a program of your own, with embedded/
+```
+
+```json
+{
+  "folders": ["lib/files"],
+  "namespace": "mylib.assets",
+  "out": "lib/embedded/assets",
+  "dev": "devtools/embedded"
+}
+```
+
+- `disk` is then in the namespace with `_dev` at the end: `bag_dev.Disk(mylib.assets_dev.disk(".")?)`. The `"."` is the folder of
+  `blood-bag.json`.
+- `devtools` depends on `bag_dev`, on `bag` if it names it, and on the library. The library depends on `bag` only.
+- The folder has a `blood-bag.lock.json` of its own. Commit both folders. `gen` and `check` cover both.
+- The namespace has to start with the name of the library's package, here `mylib`: Blood refuses anything else in a fetched package.
+- It must not overlap `out` or an embedded folder. If you rename it, delete the old one yourself.
+
 ## The service `bag.Files`
 
 `bag.Files.text(path)`, `.bytes(path)`, `.file(path)`, `.files()` and `.under(dir)` do the same through a Blood service. Your `main`
@@ -101,8 +129,7 @@ form. A path that isn't embedded is a 404. A file is copied into memory for each
   `embedded/** -text` to `.gitattributes`. `blood-bag check` notices if it happened.
 - **Blood files inside an embedded folder** are loaded as your own code. List the folder in `package.blood`:
   `unloaded: ["assets/*"]`.
-- **A library that others fetch must keep `dev` off.** Blood refuses `dbg` in a fetched package, and `disk` needs it, so
-  `blood check` fails in the project that uses the library.
+- **A library that others fetch must not set `"dev": true`.** Give it a [folder](#development-mode-in-a-library) in another member.
 - **Compressed files are unpacked at every call.** Keep the result if you need it often.
 - **Two files with one name in different case** both work, but a case-insensitive disk can hold only one of them.
 - **Tested on x86_64 Linux** with Blood 0.0.28, and nowhere else yet.

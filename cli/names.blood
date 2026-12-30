@@ -1,0 +1,89 @@
+// Function names for embedded files: each is a lowercase ASCII identifier that compiles.
+namespace blood_bag
+
+/// The longest name before a `_2` that tells it from another.
+const NAMES_MAX: u64 = 100
+
+/// One function name per path, all different. The first path with a name keeps it, later ones
+/// get `_2`, `_3` and so on.
+pub fn names_for(paths: Vec<str>) -> Vec<str> {
+    let plain: Vec<str> = Vec.with_capacity(paths.len())
+    let reserved: Set<str> = Set.new()
+    for path in paths {
+        let name = names_plain(path)
+        reserved.insert(name.clone())
+        plain.push(name)
+    }
+    let taken: Set<str> = Set.new()
+    // The number to try next for each name, so that equal names don't start over every time.
+    let next: Map<str, u64> = Map.new()
+    let names: Vec<str> = Vec.with_capacity(paths.len())
+    for name in plain {
+        if taken.insert(name.clone()) {
+            names.push(name.clone())
+            continue
+        }
+        let number = next.lookup(name) ?? 2
+        let found = loop (n: u64 = number) {
+            let candidate = "${name}_$n"
+            if !reserved.contains(candidate) && taken.insert(candidate.clone()) {
+                next.insert(name.clone(), n + 1)
+                break candidate
+            }
+            continue(n + 1)
+        }
+        names.push(found)
+    }
+    names
+}
+
+/// The name a path has when no other path wants it.
+priv fn names_plain(path: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..path.len() {
+        // One more than fits shows that the name has to be cut.
+        if out.len() > NAMES_MAX { break }
+        let c = path.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        let digit = c >= '0' && c <= '9'
+        if !letter && !digit {
+            gap = true
+            continue
+        }
+        if out.is_empty() {
+            if digit { out.push_byte('_') }
+        } else if gap {
+            out.push_byte('_')
+        }
+        gap = false
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    let name = names_cut(out)
+    if name.is_empty() { return "file" }
+    if names_is_reserved(name) { return "${name}_file" }
+    name
+}
+
+/// At most `NAMES_MAX` bytes of `name`, not ending in `_`.
+priv fn names_cut(move name: std.bytes.Bytes) -> str {
+    name.truncate(NAMES_MAX)
+    let bytes = name.view_of()
+    let end = bytes.len()
+    while end > 0 && bytes[end - 1] == '_' {
+        end -= 1
+    }
+    std.text.from_utf8_slice(bytes[..end]) ?? "file"
+}
+
+/// Whether a function of this name can't be defined or called: Blood 0.0.28's keywords, and
+/// `main`, which only the platform may call.
+priv fn names_is_reserved(name: str) -> bool {
+    match name {
+        "break" | "const" | "continue" | "else" | "ensures" | "enum" | "false" | "fn" | "for" => true
+        "if" | "let" | "loop" | "main" | "match" | "move" | "mut" | "namespace" | "priv" => true
+        "recur" | "region" | "requires" | "return" | "self" | "struct" | "test" | "true" => true
+        "while" => true
+        _ => false
+    }
+}

@@ -142,6 +142,8 @@ priv fn respond_file(
         .Bytes(file.stored())
     } else if status == 206 {
         .Bytes(file.range(from, to)?)
+    } else if !file.gzip && file.body is .Text(text) {
+        .Text(text.clone())
     } else {
         .Bytes(file.bytes()?)
     }

@@ -1,0 +1,34 @@
+namespace app
+
+/// Compares every embedded file with the one on disk. The first argument is how many there must be.
+pub fn main() -> u8 fails { std.sys.IoError, bag.Error } {
+    provide { std.sys.Host } {
+        let wrong: u64 = 0
+        let embedded = files.files()
+        for f in embedded {
+            let want = std.sys.Fs.read("files/${f.path}")?
+            if !same(f, want)? {
+                std.sys.Stdio.eprintln("DIFFERENT: ${f.path}")
+                wrong += 1
+            }
+        }
+        let args = std.os.args()
+        if args.len() != 1 || args[0] != "${embedded.len()}" {
+            std.sys.Stdio.eprintln("${embedded.len()} files are embedded")
+            wrong += 1
+        }
+        if files.values.COMMIT != "abc" { wrong += 1 }
+        if (try files.file("../package.blood")).is_ok() { wrong += 1 }
+        std.sys.Stdio.eprintln("${embedded.len()} files compared, $wrong wrong")
+        if wrong == 0 { 0 } else { 1 }
+    }
+}
+
+fn same(f: bag.File, want: Vec<u8>) -> bool fails { bag.Error } {
+    let chunks: Vec<u8> = []
+    f.each_chunk { chunk => chunks.push_bytes(chunk) }?
+    let found = files.bytes(f.path)?
+    let text = if f.is_text { std.bytes.of_str(files.text(f.path)?) } else { want.clone() }
+    let hash = std.enc.hex_str(std.hash.blake3(want)[..])
+    f.len == want.len() && found == want && chunks == want && text == want && f.hash == hash
+}

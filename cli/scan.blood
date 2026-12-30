@@ -1,0 +1,288 @@
+namespace blood_bag
+
+/// The deepest folder that is walked, so that no tree can overflow the stack.
+const SCAN_MAX_DEPTH: u64 = 256
+
+/// One entry of the `folders` of a config, resolved.
+priv struct ScanFolder {
+    priv path: str
+    priv at: str
+    /// The resolved folder: a link must not lead out of it.
+    priv base: str
+    /// The resolved output folder.
+    priv out_real: str
+}
+
+/// What has been found so far.
+priv struct ScanFound {
+    priv assets: Vec<Asset>
+    /// The sizes `stat` gave and the sizes read.
+    priv expected: u64
+    priv read: u64
+}
+
+/// Finds and reads the files that `config` embeds, sorted by the bytes of their embedded path.
+/// `root` is the folder that holds the config.
+pub fn scan(root: str, config: Config) -> Vec<Asset> needs { std.sys.Fs } fails { Fault } {
+    let real_root = try {
+        std.sys.Fs.resolve(root)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail scan_unreadable(root, kind),
+    }
+    let out_dir = std.path.join(root, config.out)
+    // An output folder that doesn't exist yet may not resolve, and then nothing can link into it.
+    let out_real = std.sys.Fs.resolve(out_dir) ?? ""
+
+    let found = ScanFound { assets: [], expected: 0, read: 0 }
+    for folder in config.folders {
+        let base = scan_folder(root, real_root, folder.path)?
+        let here = ScanFolder { path: folder.path.clone(), at: folder.at.clone(), base: base.clone(), out_real: out_real.clone() }
+        let open: Vec<str> = [base.clone()]
+        scan_walk(config, here, base, "", mut open, mut found)?
+    }
+
+    if found.assets.is_empty() {
+        let names = ""
+        for folder in config.folders {
+            if !names.is_empty() { names.push(", ") }
+            names.push(shown(folder.path))
+        }
+        fail scan_fault("no file to embed was found in $names: check \"include\" and \"exclude\"")
+    }
+    found.assets.sort_by { a, b => std.text.cmp(a.path, b.path) }
+    for i in 1..found.assets.len() {
+        if found.assets[i - 1].path == found.assets[i].path {
+            let first = shown(found.assets[i - 1].source)
+            let second = shown(found.assets[i].source)
+            fail scan_fault("$first and $second are both embedded as ${shown(found.assets[i].path)}")
+        }
+    }
+    std.mem.take(mut found.assets)
+}
+
+priv fn scan_fault(what: str) -> Fault { Fault.new("blood-bag.json: $what") }
+
+priv fn scan_unreadable(path: str, kind: std.sys.IoKind) -> Fault {
+    scan_fault("cannot read ${shown(path)}: ${std.sys.IoKind.message(kind)}")
+}
+
+/// The resolved path of an embedded folder, which must be a folder inside the config's folder.
+priv fn scan_folder(root: str, real_root: str, path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let dir = if path == "." { root.clone() } else { std.path.join(root, path) }
+    try {
+        let real = std.sys.Fs.resolve(dir)?
+        let st = std.sys.Fs.stat(real)?
+        if !scan_inside(real_root, real) {
+            fail scan_fault("folder ${shown(path)} is a link that leads out of the folder of blood-bag.json")
+        }
+        if !(st.kind is .Dir) { fail scan_fault("folder ${shown(path)} is not a folder") }
+        real
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound | .NotDir {
+                fail scan_fault("folder ${shown(path)} does not exist: ${std.sys.IoKind.message(kind)}")
+            }
+            fail scan_unreadable(path, kind)
+        },
+        Fault { message } => fail Fault.new(message.clone()),
+    }
+}
+
+/// Whether the resolved path `path` is the resolved folder `base` or below it.
+priv fn scan_inside(base: str, path: str) -> bool {
+    if base == "." { return !path.starts_with("/") && path != ".." && !path.starts_with("../") }
+    if base == "/" { return path.starts_with("/") }
+    path == base || path.starts_with("$base/")
+}
+
+/// The path relative to the config file of `rel` in the embedded folder `path`.
+priv fn scan_source(path: str, rel: str) -> str {
+    if rel.is_empty() { return path.clone() }
+    if path == "." { return rel.clone() }
+    "$path/$rel"
+}
+
+priv fn scan_wanted(config: Config, path: str) -> bool {
+    for pattern in config.include {
+        if matches(pattern, path) { return !scan_excluded(config, path) }
+    }
+    false
+}
+
+priv fn scan_excluded(config: Config, path: str) -> bool {
+    for pattern in config.exclude {
+        if matches(pattern, path) { return true }
+    }
+    false
+}
+
+/// A pattern that ends in `/` with the `**` it stands for.
+priv fn scan_pattern(pattern: str) -> str {
+    let full = pattern.clone()
+    if full.ends_with("/") { full.push("**") }
+    full
+}
+
+/// Whether an `exclude` pattern such as `vendor/**` leaves out everything below the folder `path`.
+priv fn scan_excluded_below(config: Config, path: str) -> bool {
+    for pattern in config.exclude {
+        let full = scan_pattern(pattern)
+        let parts = full.split("/")
+        if parts.len() < 2 || parts[parts.len() - 1] != "**" { continue }
+        parts.truncate(parts.len() - 1)
+        // Without a `/` this would match by name at any depth, but the pattern starts at the top.
+        let head = std.text.join(parts, "/")
+        if (head.contains("/") || !path.contains("/")) && matches(head, path) { return true }
+    }
+    false
+}
+
+/// Whether an `include` pattern could match a file below the folder `path`.
+priv fn scan_may_hold(config: Config, path: str) -> bool {
+    if scan_excluded_below(config, path) { return false }
+    let names = path.split("/")
+    for pattern in config.include {
+        let full = scan_pattern(pattern)
+        // A pattern without `/` matches at any depth.
+        if !full.contains("/") || scan_leads_to(full.split("/"), names) { return true }
+    }
+    false
+}
+
+priv fn scan_leads_to(pattern: Vec<str>, names: Vec<str>) -> bool {
+    for i in 0..names.len() {
+        if i >= pattern.len() { return false }
+        if pattern[i] == "**" { return true }
+        if !matches(pattern[i], names[i]) { return false }
+    }
+    pattern.len() > names.len()
+}
+
+/// Adds what the resolved folder `dir`, which is `rel` inside the embedded folder, holds. `open`
+/// has the resolved folders from the embedded one down to `dir`.
+priv fn scan_walk(config: Config, folder: ScanFolder, dir: str, rel: str, mut open: Vec<str>, mut found: ScanFound) needs { std.sys.Fs } fails { Fault } {
+    // `dir` is resolved, so this also finds the output folder below a link to one of its parents.
+    if !folder.out_real.is_empty() && scan_inside(folder.out_real, dir) { return }
+    let here = scan_source(folder.path, rel)
+    if open.len() > SCAN_MAX_DEPTH { fail scan_fault("${shown(here)} is nested too deeply") }
+    let listing = try {
+        std.sys.Fs.list_lossless(dir)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail scan_unreadable(here, kind),
+    }
+    for raw in listing.invalid {
+        let lossy = std.text.from_utf8_lossy(raw)
+        if config.hidden || !lossy.starts_with(".") {
+            fail scan_fault("folder ${shown(here)} holds a name that is not UTF-8: ${shown(lossy)}")
+        }
+    }
+    let names: Vec<str> = []
+    for entry in listing.entries {
+        if config.hidden || !entry.name.starts_with(".") { names.push(entry.name.clone()) }
+    }
+    names.sort()
+
+    for name in names {
+        let below = if rel.is_empty() { name.clone() } else { "$rel/$name" }
+        let source = scan_source(folder.path, below)
+        if source == config.out { continue }
+        let embedded = "${folder.at}$below"
+        let real = std.path.normalize(std.path.join(dir, name))
+        let st = try {
+            std.sys.Fs.stat(real)?
+        } catch {
+            std.sys.IoError { kind, .. } => fail scan_unreadable(source, kind),
+        }
+        match st.kind {
+            .Dir => {
+                if scan_may_hold(config, embedded) {
+                    open.push(real.clone())
+                    scan_walk(config, folder, real, below, mut open, mut found)?
+                    open.truncate(open.len() - 1)
+                }
+            }
+            .File => {
+                if scan_wanted(config, embedded) {
+                    scan_add(config, embedded, source, real, st.len, mut found)?
+                }
+            }
+            .Symlink => scan_link(config, folder, embedded, below, real, mut open, mut found)?
+            .Other => {
+                if scan_wanted(config, embedded) {
+                    fail scan_fault("${shown(source)} is not a file, a folder or a link")
+                }
+            }
+        }
+    }
+}
+
+priv fn scan_link(config: Config, folder: ScanFolder, embedded: str, rel: str, link: str, mut open: Vec<str>, mut found: ScanFound) needs { std.sys.Fs } fails { Fault } {
+    // What is left out is never followed.
+    if scan_excluded(config, embedded) || scan_excluded_below(config, embedded) { return }
+    let wanted = scan_wanted(config, embedded)
+    let may_hold = scan_may_hold(config, embedded)
+    if !wanted && !may_hold { return }
+
+    let source = scan_source(folder.path, rel)
+    let (target, st) = try {
+        let target = std.sys.Fs.resolve(link)?
+        let st = std.sys.Fs.stat(target)?
+        (target, st)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            // Where nothing is, there is no folder that could hold a wanted file.
+            if !wanted { return }
+            if kind is .NotFound | .NotDir {
+                fail scan_fault("the link ${shown(source)} leads to a file that does not exist")
+            }
+            fail scan_fault("cannot follow the link ${shown(source)}: ${std.sys.IoKind.message(kind)}")
+        },
+    }
+    if !scan_inside(folder.base, target) {
+        if wanted || st.kind is .Dir {
+            fail scan_fault("the link ${shown(source)} leads out of the embedded folder ${shown(folder.path)}")
+        }
+        return
+    }
+    if !folder.out_real.is_empty() && scan_inside(folder.out_real, target) { return }
+
+    match st.kind {
+        .Dir => {
+            if may_hold {
+                if open.contains(target) {
+                    fail scan_fault("the link ${shown(source)} makes a loop: it leads to a folder that holds it")
+                }
+                open.push(target.clone())
+                scan_walk(config, folder, target, rel, mut open, mut found)?
+                open.truncate(open.len() - 1)
+            }
+        }
+        .File => {
+            if wanted { scan_add(config, embedded, source, target, st.len, mut found)? }
+        }
+        _ => {
+            if wanted { fail scan_fault("the link ${shown(source)} does not lead to a file or a folder") }
+        }
+    }
+}
+
+priv fn scan_add(config: Config, embedded: str, source: str, real: str, len: u64, mut found: ScanFound) needs { std.sys.Fs } fails { Fault } {
+    found.expected = scan_total(config, found.expected, len)?
+    let bytes = try {
+        std.sys.Fs.read(real)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail scan_unreadable(source, kind),
+    }
+    found.read = scan_total(config, found.read, bytes.len())?
+    found.assets.push(Asset { path: embedded.clone(), source: source.clone(), bytes })
+}
+
+/// `total` and `more` bytes, if that is within the limit, which `total` must be.
+priv fn scan_total(config: Config, total: u64, more: u64) -> u64 fails { Fault } {
+    let limit = config.max_total
+    if total > limit || more > limit - total {
+        let sum = std.u64.saturating_add(total, more)
+        fail scan_fault("the files have at least $sum bytes together, over the limit of $limit: raise \"max_total_mb\" in blood-bag.json")
+    }
+    total + more
+}

@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Embeds awkward files, plain and compressed, builds a program with the result and compares every byte.
+# Then tries `check` after a change of each kind, and `bag` as a dependency fetched with Git.
+# Needs ./blood-bag: dev/blood build blood_bag.main --release -o blood-bag
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+[ -x blood-bag ] || { echo "build blood-bag first" >&2; exit 2; }
+work=build/roundtrip
+rm -rf "$work"
+mkdir -p "$work"
+
+project() { # project FOLDER COMPRESS
+    mkdir -p "$1/app"
+    cp -r bag "$1/bag"
+    printf 'Workspace {\n    members: ["bag", "app"]\n}\n' > "$1/workspace.blood"
+    cp dev/roundtrip.blood "$1/app/main.blood"
+    printf 'Package {\n    name: "app"\n    entry: "app.main"\n    caps: [.Env, .Fs, .Stdio]\n    deps: [Dep { name: "bag" }]\n}\n' > "$1/app/package.blood"
+    printf '{ "folders": ["files"], "compress": %s, "values": { "commit": "none" } }\n' "$2" > "$1/app/blood-bag.json"
+    python3 -I dev/awkward.py "$1/app/files" > "$1/count"
+}
+
+compare() { # compare FOLDER
+    local count
+    count=$(cat "$1/count")
+    dev/blood --sh "set -e; cd $1/app; $root/blood-bag gen --define commit=abc; $root/blood-bag check
+        cd ..; blood check; blood lint; blood build app.main -o app/app; cd app; ./app $count"
+}
+
+expect() { # expect FOLDER LINE: `check` must fail and print the line
+    local out status=0
+    out=$(dev/blood --sh "cd $1/app && $root/blood-bag check" 2>/dev/null) || status=$?
+    if [ "$status" != 1 ] || ! grep -qF -- "$2" <<< "$out"; then
+        printf 'check gave %s, wanted 1 and %s:\n%s\n' "$status" "$2" "$out" >&2
+        return 1
+    fi
+}
+
+checks() { # one change at a time, on a small project
+    local app=$1/app
+    mkdir -p "$app/files"
+    printf 'Package { name: "app" }\n' > "$app/package.blood"
+    printf '{ "folders": ["files"] }\n' > "$app/blood-bag.json"
+    echo one > "$app/files/a.txt"
+    echo two > "$app/files/b.txt"
+    dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
+    local before after
+    before=$(find "$app/embedded" -type f -printf '%p %T@\n' | sort)
+    dev/blood --sh "cd $app && $root/blood-bag gen"
+    after=$(find "$app/embedded" -type f -printf '%p %T@\n' | sort)
+    [ "$before" = "$after" ] || { echo "gen wrote files though nothing had changed" >&2; return 1; }
+    echo three > "$app/files/c.txt"; expect "$1" 'added'; rm "$app/files/c.txt"
+    echo 2 > "$app/files/b.txt"; expect "$1" 'changed'; echo two > "$app/files/b.txt"
+    mv "$app/files/b.txt" "$app/b"; expect "$1" 'removed'; mv "$app/b" "$app/files/b.txt"
+    echo '// mine' >> "$app/embedded/files/index.blood"; expect "$1" 'edited by hand'
+    dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
+}
+
+fetched() { # projects of their own, outside any workspace, that fetch the packages from a Git URL
+    local dir=$1 rev url=file:///work/clone image
+    rev=$(git rev-parse HEAD)
+    git clone -q --no-local "$root" "$dir/clone"
+    for app in plain dev http; do
+        mkdir -p "$dir/$app/files"
+        echo hello > "$dir/$app/files/hello.txt"
+        printf 'Package {\n    name: "app"\n    entry: "app.main"\n    caps: [%s]\n}\n' \
+            "$([ $app = http ] && echo '.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio' || echo '.Env, .Fs, .Stdio')" > "$dir/$app/package.blood"
+    done
+    printf '{ "folders": ["files"], "values": { "commit": "abc" } }\n' > "$dir/plain/blood-bag.json"
+    printf '{ "folders": ["files"], "dev": true }\n' > "$dir/dev/blood-bag.json"
+    printf '{ "folders": ["files"] }\n' > "$dir/http/blood-bag.json"
+    cp dev/roundtrip.blood "$dir/plain/main.blood"
+    cat > "$dir/dev/main.blood" <<'EOF'
+namespace app
+
+pub fn main() -> u8 fails { bag.Error, bag_dev.ReleaseBuild } {
+    provide { std.sys.Host, bag_dev.Disk(files.disk(".")?) } { std.sys.Stdio.eprintln(bag.Files.text("hello.txt")?) }
+    0
+}
+EOF
+    cat > "$dir/http/main.blood" <<'EOF'
+namespace app
+
+layer Site: http.App needs { bag.Files } {
+    fn routes(mut _b: http.RouterBuilder) {}
+    fn handle(mut req: http.Request) -> http.Response { bag_http.respond(req) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, files.Embedded, Site } {
+        if http.call(http.Method.Get, "/hello.txt").status == 200 { 0 } else { 1 }
+    }
+}
+EOF
+    # The nearest workspace.blood would be ours, so these run where only the projects are mounted.
+    image=$(docker images --format '{{.Repository}}:{{.Tag}}' blood-bag-dev | head -1)
+    cat > "$dir/grants" <<'EOF'
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+EOF
+    # Blood allows a local URL for a dependency of a dependency only with this switch.
+    docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e BLOOD_PKG_ALLOW_LOCAL=1 \
+        -v "$root/$dir:/work" -v "$root/blood-bag:/usr/local/bin/blood-bag:ro" -w /work "$image" bash -c '
+        url='"$url"' rev='"$rev"'
+        add() { blood pkg add "$url" --rev "$rev" --path "$@"; }
+        plain() { set -e; cd plain; add bag; blood-bag gen; blood check; blood run app.main -- 1; }
+        dev() {
+            set -e; cd dev; add bag; add disk --name bag_dev --caps Fs; blood-bag gen; blood check
+            blood build app.main -o release
+            if ./release; then echo "development mode ran in a release build"; return 1; fi
+            echo edited > files/hello.txt; blood run --dev app.main > out 2>&1; cat out; grep -qx edited out
+        }
+        http() {
+            set -e; cd http; add bag
+            sed -i "\$d" package.blood; cat ../grants >> package.blood
+            blood pkg add http --caps Clock,Fs,Net,Process,Random,Scheduler
+            add http --name bag_http --caps Clock,Fs,Net,Process,Random,Scheduler
+            blood-bag gen; blood check; blood run app.main
+        }
+        status=0 pids=()
+        for name in plain dev http; do ( $name ) > $name.log 2>&1 & pids+=($!); done
+        for pid in "${pids[@]}"; do wait $pid || status=1; done
+        cat plain.log dev.log http.log
+        exit $status'
+}
+
+pids=()
+names=()
+start() { # start NAME COMMAND...: runs it beside the others and keeps its output
+    local name=$1
+    shift
+    mkdir -p "$work/$name"
+    "$@" > "$work/$name.log" 2>&1 &
+    pids+=($!)
+    names+=("$name")
+}
+project "$work/plain" false
+project "$work/compressed" true
+start plain compare "$work/plain"
+start compressed compare "$work/compressed"
+start checks checks "$work/checks"
+failed=0
+finish() {
+    for i in "${!pids[@]}"; do
+        if wait "${pids[$i]}"; then echo "ok: ${names[$i]}"; else failed=1; echo "FAILED: ${names[$i]}"; fi
+        cat "$work/${names[$i]}.log"
+    done
+    pids=()
+    names=()
+}
+finish
+start fetched fetched "$work/fetched"
+finish
+exit "$failed"

@@ -1,0 +1,18 @@
+{
+  "blood_bag": 1,
+  "assets": {
+    "img/bag.png": "8869418344de711ca63b46234cfce646b914bbd85631673748372db2a5461dd3",
+    "index.html": "1dac3e815b49c5f47547243119aa312fcec165875b98095cf5119c0fc8f2e70c",
+    "site.css": "9313f45ad43d36de54bc0eb88c0ae5278f836353aa095b68391e7db61903b17d"
+  },
+  "files": {
+    "data_0000.blood": "4313beeaf04de85aeedcb869691796eb7b620370c031e224e9ccd78355f4720a",
+    "dev.blood": "85716b2d452be99da2f4bf28c212746165010d03daaea7a2e7fa258619bda430",
+    "index.blood": "2d02ce40d904e5fc289f9285304a87840d90de30e3d10f7bd2df1c32a7dcf6f6",
+    "names.blood": "390930c58a69fa3a0e7a2cd555a160f7ed0720a9e764b00cca0252bd546f9acc",
+    "values.blood": "842587f52d919e574304591009aa0c7c706c40f786078460241880ea9fc967bb"
+  },
+  "values": {
+    "commit": "a working copy"
+  }
+}

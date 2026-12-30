@@ -1,0 +1,196 @@
+// The command line: `init`, `gen` and `check`.
+namespace blood_bag
+
+const COMMAND_USAGE: str = """
+    blood-bag: embed files into a Blood program.
+
+    usage:
+      blood-bag init [FOLDER]                write blood-bag.json (FOLDER: assets)
+      blood-bag gen [--define NAME=TEXT]...  generate the code
+      blood-bag check                        say whether the code is up to date
+      blood-bag --help
+      blood-bag --version
+
+    """
+
+/// Runs one command in the folder `root` and returns the exit status.
+pub fn run(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.is_empty() {
+        std.sys.Stdio.eprintln(COMMAND_USAGE.trim())
+        return 2
+    }
+    try { command_dispatch(root, args)? } catch {
+        Fault { message } => {
+            std.sys.Stdio.eprintln("blood-bag: $message")
+            2
+        }
+        _ => ?
+    }
+}
+
+priv fn command_dispatch(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let name = args[0].clone()
+    let alone = args.len() == 1
+    match name {
+        "--help" | "-h" | "help" => {
+            if !alone { fail command_unknown(args[1]) }
+            std.sys.Stdio.write_out(COMMAND_USAGE)?
+            0
+        }
+        "--version" => {
+            if !alone { fail command_unknown(args[1]) }
+            std.sys.Stdio.write_out("blood-bag $VERSION\n")?
+            0
+        }
+        "init" => command_init(root, args)?,
+        "gen" => command_gen(root, args)?,
+        "check" => {
+            if !alone { fail command_unknown(args[1]) }
+            command_check(root)?
+        }
+        _ => fail command_unknown(name),
+    }
+}
+
+priv fn command_unknown(arg: str) -> Fault {
+    Fault.new("unknown argument ${shown(arg)} (see blood-bag --help)")
+}
+
+priv fn command_init(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    if args.len() > 2 { fail command_unknown(args[2]) }
+    let folder = args.get_cloned(1) ?? "assets"
+    if folder.starts_with("-") { fail command_unknown(folder) }
+    let path = std.path.join(root, CONFIG_NAME)
+    if manifest_kind(path, CONFIG_NAME)? is .Some(_) { fail Fault.new("${shown(CONFIG_NAME)} already exists") }
+    let text = Config.starter(folder)?
+    manifest_put(path, CONFIG_NAME, std.bytes.of_str(text))?
+    let found = try { std.sys.Fs.exists(std.path.join(root, folder))? } catch { std.sys.IoError { .. } => false }
+    if !found { std.sys.Stdio.eprintln("blood-bag: warning: the folder ${shown(folder)} does not exist yet") }
+    std.sys.Stdio.write_out("wrote ${shown(CONFIG_NAME)}; now run: blood-bag gen\n")?
+    0
+}
+
+/// The values given with `--define`, each name once.
+priv fn command_defines(args: Vec<str>) -> Vec<Value> fails { Fault } {
+    let defines: Vec<Value> = []
+    let seen: Set<str> = Set.new()
+    loop (i: u64 = 1) {
+        if i >= args.len() { break }
+        let arg = args[i].clone()
+        let (pair, next) = if arg == "--define" {
+            let .Some(given) = args.get_cloned(i + 1) else { fail Fault.new("--define needs NAME=TEXT") }
+            (given, i + 2)
+        } else {
+            if !arg.starts_with("--define=") { fail command_unknown(arg) }
+            // The prefix is ASCII, so this cannot split a character.
+            let tail: view str = arg[9..]
+            let given: str = tail.to_owned()
+            (given, i + 1)
+        }
+        let parts = pair.split("=")
+        if parts.len() < 2 || parts[0].is_empty() { fail Fault.new("--define needs NAME=TEXT, not ${shown(pair)}") }
+        let name = parts[0].clone()
+        if !seen.insert(name.clone()) { fail Fault.new("--define gives ${shown(name)} twice") }
+        let rest: Vec<str> = []
+        for k in 1..parts.len() { rest.push(parts[k].clone()) }
+        defines.push(Value { name, text: std.text.join(rest, "=") })
+        continue(next)
+    }
+    defines
+}
+
+priv fn command_config(root: str) -> Config needs { std.sys.Fs } fails { Fault } {
+    let text = try { std.sys.Fs.read_text(std.path.join(root, CONFIG_NAME))? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { fail Fault.new("there is no ${shown(CONFIG_NAME)} here: run blood-bag init") }
+            fail manifest_io(CONFIG_NAME, kind)
+        }
+        std.Malformed { .. } => fail Fault.new("${shown(CONFIG_NAME)} is not UTF-8")
+    }
+    Config.parse(text)?
+}
+
+priv fn command_gen(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let defines = command_defines(args)?
+    let config = command_config(root)?
+    let texts: Map<str, str> = Map.new()
+    for v in config.values { texts.insert(v.name.clone(), v.text.clone()) }
+    for d in defines {
+        if !texts.contains(d.name) {
+            fail Fault.new("${shown(d.name)} is not a value of this project: add it to \"values\" in ${shown(CONFIG_NAME)}")
+        }
+        texts.insert(d.name.clone(), d.text.clone())
+    }
+    let values: Vec<Value> = []
+    for v in config.values {
+        values.push(Value { name: v.name.clone(), text: texts.get_cloned(v.name) ?? v.text.clone() })
+    }
+
+    let assets = scan(root, config)?
+    let outputs = render(config, assets, values)?
+    let count = apply(root, config.out, outputs, Manifest.of(assets, outputs, values))?
+
+    let total: u64 = 0
+    for a in assets { total += a.bytes.len() }
+    let what = "(${assets.len()} embedded, ${command_size(total)})"
+    let line = if count == 0 {
+        "up to date: ${shown(config.out)} $what\n"
+    } else {
+        let files = if count == 1 { "file" } else { "files" }
+        "wrote $count $files to ${shown(config.out)} $what\n"
+    }
+    std.sys.Stdio.write_out(line)?
+    0
+}
+
+/// A size in bytes, kB or MB, cut to one decimal.
+priv fn command_size(n: u64) -> str {
+    if n < 1000 { return "$n bytes" }
+    let unit = if n < 1_000_000 { "kB" } else { "MB" }
+    let tenths = if n < 1_000_000 { n / 100 } else { n / 100_000 }
+    "${tenths / 10}.${tenths % 10} $unit"
+}
+
+priv fn command_check(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let config = command_config(root)?
+    let assets = scan(root, config)?
+    let dir = manifest_folder(root, config.out)?
+    let .Some(old) = manifest_old(dir, config.out)? else {
+        std.sys.Stdio.eprintln("not generated yet: run blood-bag gen")
+        return 1
+    }
+
+    // The values of the last `gen`, so that what it was given with `--define` makes no difference.
+    let texts: Map<str, str> = Map.new()
+    for v in old.values { texts.insert(v.name.clone(), v.text.clone()) }
+    let same_names = texts.len() == config.values.len()
+    let values: Vec<Value> = []
+    for v in config.values {
+        match texts.get_cloned(v.name) {
+            .Some(text) => values.push(Value { name: v.name.clone(), text }),
+            .None => {
+                same_names = false
+                values.push(Value { name: v.name.clone(), text: v.text.clone() })
+            }
+        }
+    }
+
+    let outputs = render(config, assets, values)?
+    let changes = compare(root, config.out, outputs, Manifest.of(assets, outputs, values))?
+    if !same_names && !changes.contains(.Stale) {
+        changes.push(.Stale)
+        manifest_sort(mut changes)
+    }
+    if changes.is_empty() {
+        std.sys.Stdio.write_out("up to date\n")?
+        return 0
+    }
+    // `gen` leaves a file alone that it doesn't know, so it is no help against one.
+    let gen_helps = false
+    for change in changes {
+        if !(change is .Unknown(_)) { gen_helps = true }
+        std.sys.Stdio.write_out("${manifest_line(change)}\n")?
+    }
+    if gen_helps { std.sys.Stdio.eprintln("run blood-bag gen") }
+    1
+}

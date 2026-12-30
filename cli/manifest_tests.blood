@@ -1,0 +1,77 @@
+namespace blood_bag
+
+priv fn manifest_test_hash() -> str { manifest_hash(std.bytes.of_str("x")) }
+
+priv fn manifest_test_message(text: str) -> str {
+    try {
+        let _ = Manifest.parse(text)?
+        ""
+    } catch {
+        Fault { message } => message
+    }
+}
+
+priv fn manifest_test_json(assets: str, files: str, values: str) -> str {
+    "{\"blood_bag\": 1, \"assets\": {$assets}, \"files\": {$files}, \"values\": {$values}}"
+}
+
+test "a manifest survives being written and read" {
+    let hash = manifest_test_hash()
+    let odd = "a \"b\" \\ $$c\u{1}\n\t\u{7f} é 漢 \u{202e}.txt"
+    let m = Manifest {
+        assets: [Entry { name: odd.clone(), hash: hash.clone() }]
+        files: [Entry { name: "index.blood", hash: hash.clone() }]
+        values: [Value { name: "COMMIT", text: odd.clone() }]
+    }
+    let back = Manifest.parse(Manifest.write(m))?
+    assert back == m
+    let half = Manifest { unfinished: true, ..m }
+    assert Manifest.parse(Manifest.write(half))? == half
+    assert manifest_test_message(Manifest.write(half).replace("true", "false")).contains("must be true")
+}
+
+test "a manifest is written sorted, two spaces deep, with a final newline" {
+    let m = Manifest {
+        assets: [Entry { name: "b", hash: "2" }, Entry { name: "a", hash: "1" }]
+        files: []
+        values: []
+    }
+    assert Manifest.write(m) == "{\n  \"blood_bag\": 1,\n  \"assets\": {\n    \"a\": \"1\",\n    \"b\": \"2\"\n  },\n  \"files\": {},\n  \"values\": {}\n}\n"
+}
+
+test "a manifest of a run is sorted by name and hashed with BLAKE3" {
+    let m = Manifest.of(
+        [Asset { path: "b", source: "assets/b", bytes: std.bytes.of_str("x") }, Asset { path: "a", source: "assets/a", bytes: [] }],
+        [Output { name: "index.blood", bytes: std.bytes.of_str("x") }],
+        [],
+    )
+    assert m.assets[0].name == "a"
+    assert m.assets[1].hash == manifest_test_hash()
+    assert m.files[0].hash.len() == 64
+}
+
+test "what gen would not write is refused" {
+    let h = manifest_test_hash()
+    assert manifest_test_message(manifest_test_json("", "", "")) == ""
+    assert manifest_test_message("").contains("bad JSON")
+    assert manifest_test_message("[]") != ""
+    assert manifest_test_message("{}").contains("missing")
+    assert manifest_test_message("${manifest_test_json("", "", "")} {}") != ""
+    assert manifest_test_message("{\"blood_bag\": 2, \"assets\": {}, \"files\": {}, \"values\": {}}").contains("must be 1")
+    assert manifest_test_message("{\"blood_bag\": 1, \"files\": {}, \"values\": {}}").contains("assets")
+    assert manifest_test_message("{\"blood_bag\": 1, \"assets\": {}, \"assets\": {}, \"files\": {}, \"values\": {}}").contains("twice")
+    assert manifest_test_message("{\"blood_bag\": 1, \"assets\": {}, \"files\": {}, \"values\": {}, \"more\": 1}").contains("unknown key")
+    assert manifest_test_message(manifest_test_json("\"a\": 1", "", "")) != ""
+    assert manifest_test_message(manifest_test_json("\"a\": \"zz\"", "", "")).contains("hash")
+    assert manifest_test_message(manifest_test_json("\"a\": \"$h\", \"a\": \"$h\"", "", "")).contains("twice")
+    assert manifest_test_message(manifest_test_json("", "", "\"A\": 1")) != ""
+    assert manifest_test_message(manifest_test_json("", "", "").replace("}}", "},}")) != ""
+}
+
+test "only the names of generated files are accepted in files" {
+    let h = manifest_test_hash()
+    for name in ["../x.blood", "a/b.blood", "x.txt", ".blood", "X.blood", "a.b.blood", ""] {
+        assert manifest_test_message(manifest_test_json("", "\"$name\": \"$h\"", "")).contains("not a generated file name")
+    }
+    assert manifest_test_message(manifest_test_json("", "\"data_0000.blood\": \"$h\"", "")) == ""
+}

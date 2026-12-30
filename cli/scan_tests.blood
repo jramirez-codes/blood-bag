@@ -1,0 +1,247 @@
+namespace blood_bag
+
+/// Writes a file, making the folders above it.
+priv fn scan_test_put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parts = path.split("/")
+    parts.truncate(parts.len() - 1)
+    if !parts.is_empty() { std.sys.Fs.make_dir_all(std.text.join(parts, "/"))? }
+    std.sys.write_text(path, text)?
+}
+
+/// What scanning with the config `json` finds, as `path<source=text;` for each file, or the fault.
+priv fn scan_test_run(root: str, json: str) -> str needs { std.sys.Fs } {
+    try {
+        let assets = scan(root, Config.parse(json)?)?
+        let out = ""
+        for a in assets {
+            out.push("${a.path}<${a.source}=${std.text.from_utf8_lossy(a.bytes)};")
+        }
+        out
+    } catch {
+        Fault { message } => message.clone(),
+    }
+}
+
+test "scan: files are sorted by the bytes of their path" {
+    provide { std.sys.MemFs } {
+        scan_test_put("assets/b", "2")?
+        scan_test_put("assets/a/z", "3")?
+        scan_test_put("assets/a.txt", "4")?
+        scan_test_put("assets/B", "1")?
+        scan_test_put("assets/empty", "")?
+        let got = scan_test_run(".", r#"{"folders": ["assets"]}"#)
+        assert got == "B<assets/B=1;a.txt<assets/a.txt=4;a/z<assets/a/z=3;b<assets/b=2;empty<assets/empty=;"
+    }
+}
+
+test "scan: at, two folders and a root" {
+    provide { std.sys.MemFs } {
+        scan_test_put("proj/one/x", "1")?
+        scan_test_put("proj/two/y", "2")?
+        let got = scan_test_run("proj", r#"{"folders": ["one", {"path": "two", "at": "static"}]}"#)
+        assert got == "static/y<two/y=2;x<one/x=1;"
+    }
+}
+
+test "scan: include and exclude are matched on the embedded path" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/a.css", "1")?
+        scan_test_put("w/a.map", "2")?
+        scan_test_put("w/js/b.js", "3")?
+        scan_test_put("w/vendor/c.js", "4")?
+        let got = scan_test_run(".", r#"{"folders": ["w"], "include": ["*.js", "*.css"]}"#)
+        assert got == "a.css<w/a.css=1;js/b.js<w/js/b.js=3;vendor/c.js<w/vendor/c.js=4;"
+        let less = scan_test_run(".", r#"{"folders": ["w"], "exclude": ["vendor/", "*.map"]}"#)
+        assert less == "a.css<w/a.css=1;js/b.js<w/js/b.js=3;"
+        let at = scan_test_run(".", r#"{"folders": [{"path": "w", "at": "s"}], "include": ["s/js/**"]}"#)
+        assert at == "s/js/b.js<w/js/b.js=3;"
+    }
+}
+
+test "scan: an include that ends in a slash reaches nested folders" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/css/x/y.css", "1")?
+        scan_test_put("w/js/a.js", "2")?
+        assert scan_test_run(".", r#"{"folders": ["w"], "include": ["css/"]}"#) == "css/x/y.css<w/css/x/y.css=1;"
+    }
+}
+
+test "scan: hidden files and folders" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/a", "1")?
+        scan_test_put("w/.env", "2")?
+        scan_test_put("w/.git/config", "3")?
+        assert scan_test_run(".", r#"{"folders": ["w"]}"#) == "a<w/a=1;"
+        let all = scan_test_run(".", r#"{"folders": ["w"], "hidden": true}"#)
+        assert all == ".env<w/.env=2;.git/config<w/.git/config=3;a<w/a=1;"
+    }
+}
+
+test "scan: the output folder is left out of the whole project" {
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("gen/assets/index.blood", "2")?
+        scan_test_put("gen/other", "3")?
+        std.sys.Fs.symlink("gen/assets/index.blood", "link")?
+        std.sys.Fs.symlink("gen/assets", "folder")?
+        let got = scan_test_run(".", r#"{"folders": ["."], "out": "gen/assets"}"#)
+        assert got == "a<a=1;gen/other<gen/other=3;"
+    }
+}
+
+test "scan: links inside the folder are embedded" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/d/f", "1")?
+        std.sys.Fs.symlink("d/f", "w/file")?
+        std.sys.Fs.symlink("d", "w/folder")?
+        let got = scan_test_run(".", r#"{"folders": ["w"]}"#)
+        assert got == "d/f<w/d/f=1;file<w/file=1;folder/f<w/folder/f=1;"
+    }
+}
+
+test "scan: a link out of the folder is refused" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/a", "1")?
+        scan_test_put("secret/key", "2")?
+        std.sys.Fs.symlink("../secret/key", "w/key")?
+        let got = scan_test_run(".", r#"{"folders": ["w"]}"#)
+        assert got == "blood-bag.json: the link \"w/key\" leads out of the embedded folder \"w\""
+        // Excluded or not included, it is not followed.
+        assert scan_test_run(".", r#"{"folders": ["w"], "exclude": ["key"]}"#) == "a<w/a=1;"
+        assert scan_test_run(".", r#"{"folders": ["w"], "include": ["a"]}"#) == "a<w/a=1;"
+    }
+}
+
+test "scan: a folder link out of the folder is refused when it could hold wanted files" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/a.png", "1")?
+        scan_test_put("other/b.png", "2")?
+        std.sys.Fs.symlink("../other", "w/more")?
+        assert scan_test_run(".", r#"{"folders": ["w"], "include": ["*.png"]}"#).contains("leads out")
+        assert scan_test_run(".", r#"{"folders": ["w"], "include": ["a.png", "x/**"]}"#).contains("leads out")
+        assert scan_test_run(".", r#"{"folders": ["w"], "include": ["/a.png", "x/**", "a.*g"], "exclude": ["more/**"]}"#) == "a.png<w/a.png=1;"
+    }
+}
+
+test "scan: a dangling link" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/a", "1")?
+        std.sys.Fs.symlink("gone", "w/l")?
+        assert scan_test_run(".", r#"{"folders": ["w"]}"#) == "blood-bag.json: the link \"w/l\" leads to a file that does not exist"
+        assert scan_test_run(".", r#"{"folders": ["w"], "exclude": ["l"]}"#) == "a<w/a=1;"
+    }
+}
+
+test "scan: loops" {
+    provide { std.sys.MemFs } {
+        scan_test_put("w/d/f", "1")?
+        std.sys.Fs.symlink("..", "w/d/up")?
+        assert scan_test_run(".", r#"{"folders": ["w"]}"#) == "blood-bag.json: the link \"w/d/up\" makes a loop: it leads to a folder that holds it"
+    }
+    provide { std.sys.MemFs } {
+        scan_test_put("w/a", "1")?
+        std.sys.Fs.symlink("self", "w/self")?
+        assert scan_test_run(".", r#"{"folders": ["w"]}"#).contains("w/self")
+    }
+}
+
+test "scan: an embedded folder that is a link" {
+    provide { std.sys.MemFs } {
+        scan_test_put("p/real/a", "1")?
+        scan_test_put("elsewhere/b", "2")?
+        std.sys.Fs.symlink("real", "p/w")?
+        std.sys.Fs.symlink("../elsewhere", "p/o")?
+        assert scan_test_run("p", r#"{"folders": ["w"]}"#) == "a<w/a=1;"
+        assert scan_test_run("p", r#"{"folders": ["o"]}"#).contains("folder \"o\" is a link that leads out")
+    }
+}
+
+test "scan: the same path from two folders" {
+    provide { std.sys.MemFs } {
+        scan_test_put("one/x", "1")?
+        scan_test_put("two/x", "2")?
+        scan_test_put("two/X", "3")?
+        let got = scan_test_run(".", r#"{"folders": ["one", "two"]}"#)
+        assert got == "blood-bag.json: \"one/x\" and \"two/x\" are both embedded as \"x\""
+    }
+}
+
+test "scan: a missing folder and a file as a folder" {
+    provide { std.sys.MemFs } {
+        scan_test_put("file", "1")?
+        assert scan_test_run(".", r#"{"folders": ["assets"]}"#).starts_with("blood-bag.json: folder \"assets\" does not exist: ")
+        assert scan_test_run(".", r#"{"folders": ["file/sub"]}"#).starts_with("blood-bag.json: folder \"file/sub\" does not exist: ")
+        assert scan_test_run(".", r#"{"folders": ["file"]}"#) == "blood-bag.json: folder \"file\" is not a folder"
+    }
+}
+
+test "scan: more bytes than the limit" {
+    provide { std.sys.MemFs } {
+        let half = ""
+        for _ in 0..1024 { half.push("x") }
+        let big = ""
+        for _ in 0..512 { big.push(half) }
+        scan_test_put("w/a", big)?
+        scan_test_put("w/b", big)?
+        let json = r#"{"folders": ["w"], "max_total_mb": 1}"#
+        assert scan("." , Config.parse(json)?)?.len() == 2
+        scan_test_put("w/c", "1")?
+        let got = scan_test_run(".", json)
+        assert got == "blood-bag.json: the files have at least 1048577 bytes together, over the limit of 1048576: raise \"max_total_mb\" in blood-bag.json"
+    }
+}
+
+test "scan: nothing found" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("w/sub")?
+        std.sys.Fs.make_dir_all("v")?
+        let got = scan_test_run(".", r#"{"folders": ["w", "v"]}"#)
+        assert got == "blood-bag.json: no file to embed was found in \"w\", \"v\": check \"include\" and \"exclude\""
+    }
+}
+
+test "scan: on the host, links and a name that is not UTF-8" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("blood-bag-scan")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        scan_test_put("$root/w/d/f", "1")?
+        scan_test_put("$root/secret", "2")?
+        std.sys.Fs.symlink("d", "$root/w/l")?
+        assert scan_test_run(root, r#"{"folders": ["w"]}"#) == "d/f<w/d/f=1;l/f<w/l/f=1;"
+        assert scan_test_run(root, r#"{"folders": ["."], "exclude": ["secret"]}"#) == "w/d/f<w/d/f=1;w/l/f<w/l/f=1;"
+
+        std.sys.Fs.symlink("$root/secret", "$root/w/s")?
+        assert scan_test_run(root, r#"{"folders": ["w"]}"#).contains("\"w/s\" leads out")
+        std.sys.Fs.remove("$root/w/s")?
+
+        let name = std.bytes.of_str("$root/w/d/bad")
+        name.push(255)
+        std.sys.Fs.write_os(std.path.OsPath.from_bytes(name), [])?
+        let got = scan_test_run(root, r#"{"folders": ["w"]}"#)
+        assert got == "blood-bag.json: folder \"w/d\" holds a name that is not UTF-8: \"bad�\""
+    }
+}
+
+test "scan: the output folder is left out below a link to its parent" {
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("embedded/w/index.blood", "2")?
+        std.sys.Fs.symlink(".", "w")?
+        assert scan_test_run(".", r#"{"folders": ["w"], "exclude": ["w"]}"#) == "a<w/a=1;"
+    }
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("gen/assets/index.blood", "2")?
+        scan_test_put("gen/other", "3")?
+        std.sys.Fs.symlink("gen", "x")?
+        let got = scan_test_run(".", r#"{"folders": ["."], "out": "gen/assets"}"#)
+        assert got == "a<a=1;gen/other<gen/other=3;x/other<x/other=3;"
+    }
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("gen/assets/index.blood", "2")?
+        std.sys.Fs.symlink("gen/assets", "w")?
+        assert scan_test_run(".", r#"{"folders": ["w"], "out": "gen/assets"}"#).contains("no file to embed")
+    }
+}

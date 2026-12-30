@@ -1,0 +1,84 @@
+namespace blood_bag
+
+priv fn names_test_one(path: str) -> str {
+    let names = names_for([path.clone()])
+    names[0].clone()
+}
+
+priv fn names_test_repeat(part: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count {
+        out.push(part)
+    }
+    out
+}
+
+test "a name is the path in lowercase with one underscore between its words" {
+    assert names_test_one("index.html") == "index_html"
+    assert names_test_one("a/b c.CSS") == "a_b_c_css"
+    assert names_test_one("__a..--..b__") == "a_b"
+    assert names_test_one(r"$x ${y}.txt") == "x_y_txt"
+    assert names_test_one("\"#`\n\u{202e}z") == "z"
+    assert names_test_one("é.txt") == "txt"
+    assert names_test_one("aébéé9") == "a_b_9"
+}
+
+test "a name is never empty and never starts with a digit" {
+    assert names_test_one("") == "file"
+    assert names_test_one("..") == "file"
+    assert names_test_one("日本") == "file"
+    assert names_test_one("1.txt") == "_1_txt"
+    assert names_test_one("-7") == "_7"
+}
+
+test "every keyword and main get a suffix" {
+    let words = "break const continue else ensures enum false fn for if let loop main match move mut namespace priv recur region requires return self struct test true while"
+    for word in words.split(" ") {
+        assert names_test_one(word) == "${word}_file"
+    }
+    assert names_test_one("FN") == "fn_file"
+    assert names_test_one("-test.") == "test_file"
+    assert names_test_one("self.blood") == "self_blood"
+    assert names_test_one("as") == "as"
+}
+
+test "a long name is cut to 100 characters, not ending in an underscore" {
+    let long = names_test_repeat("x", 250)
+    assert names_test_one(long) == names_test_repeat("x", 100)
+    let edge = names_test_repeat("x", 99)
+    assert names_test_one("${edge}-y") == edge
+    assert names_test_one("1${long}").len() == 100
+}
+
+test "the first path keeps a shared name and suffixes avoid every plain name" {
+    let names = names_for(["a-b", "a_b", "a b", "a_b_2"])
+    assert names[0] == "a_b"
+    assert names[1] == "a_b_3"
+    assert names[2] == "a_b_4"
+    assert names[3] == "a_b_2"
+
+    let later = names_for(["x_2", "x", "X", "x.", "x-2"])
+    assert later[0] == "x_2"
+    assert later[1] == "x"
+    assert later[2] == "x_3"
+    assert later[3] == "x_4"
+    assert later[4] == "x_2_2"
+}
+
+@timeout(ms: 20000)
+test "3,000 paths with the same name get 3,000 names" {
+    let paths: Vec<str> = []
+    let path = "a"
+    for _ in 0u64..3000 {
+        path.push("-")
+        paths.push("${path}b")
+    }
+    let names = names_for(paths)
+    let seen: Set<str> = Set.new()
+    for name in names {
+        seen.insert(name.clone())
+    }
+    assert seen.len() == 3000
+    assert names[0] == "a_b"
+    assert names[2999] == "a_b_3000"
+}

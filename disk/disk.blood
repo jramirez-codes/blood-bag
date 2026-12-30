@@ -1,0 +1,54 @@
+namespace bag_dev
+
+/// Development mode was asked for in a release build.
+@derive(Copy, Show)
+pub struct ReleaseBuild {}
+
+/// Which files development mode reads: the embedded paths, and where each came from.
+pub struct Sources {
+    priv root: str
+    priv count: u64
+    priv path: fn(u64) -> str
+    priv source: fn(u64) -> str
+}
+
+/// Called by the generated `disk` function, which finds out whether this is a development build.
+/// `path(i)` is the embedded path of file `i`, in order, and `source(i)` its place below `root`.
+pub fn Sources.new(
+    dev_build: bool,
+    move root: str,
+    count: u64,
+    path: fn(u64) -> str,
+    source: fn(u64) -> str,
+) -> Sources fails { ReleaseBuild } {
+    if !dev_build { fail ReleaseBuild {} }
+    Sources { root, count, path, source }
+}
+
+/// Reads every file from disk when it is asked for, so that an edit shows at once. Only the paths
+/// known when `blood-bag gen` ran can be read, whatever path is asked for.
+pub layer Disk(move from: Sources): bag.Files needs { std.sys.Fs } {
+    fn file(path: str) -> bag.File fails { bag.Error } {
+        for i in 0u64..from.count {
+            let known = from.path
+            if known(i) == path { return read_source(from, i)? }
+        }
+        fail bag.Error.NotFound { path: path.clone() }
+    }
+    fn files() -> Vec<bag.File> fails { bag.Error } {
+        let out: Vec<bag.File> = []
+        for i in 0u64..from.count {
+            out.push(read_source(from, i)?)
+        }
+        out
+    }
+}
+
+priv fn read_source(from: Sources, i: u64) -> bag.File needs { std.sys.Fs } fails { bag.Error } {
+    let path = from.path
+    let source = from.source
+    let bytes = std.sys.Fs.read(std.path.join(from.root, source(i))) catch {
+        _ => fail bag.Error.Unreadable { path: path(i) }
+    }
+    bag.File.from_bytes(path(i), bytes)
+}

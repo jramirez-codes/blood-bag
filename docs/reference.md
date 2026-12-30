@@ -1,0 +1,108 @@
+# Reference
+
+The short version is in the [README](../README.md).
+
+## `blood-bag.json`
+
+It sits next to your `package.blood`. Only `folders` is required. A key that doesn't exist is an error, so a typo can't go unnoticed.
+
+| Key | Default | What it does |
+|---|---|---|
+| `folders` | | the folders to embed. `"assets"`, or `{ "path": "web/dist", "at": "static" }` to put its files below `static/` |
+| `include` | `["**"]` | a file is embedded if its path matches one of these ... |
+| `exclude` | `[]` | ... and none of these |
+| `hidden` | `false` | also embed files and folders whose name starts with a dot |
+| `namespace` | the folder's name | the namespace of the generated code |
+| `out` | `embedded/<namespace>` | where the generated code goes |
+| `compress` | `false` | store a file with gzip when that saves at least a tenth and 512 bytes |
+| `dev` | `false` | generate `disk`, for development mode. Keep it off in a library, see [Limits](#limits) |
+| `max_total_mb` | `64` | refuse to embed more than this in total, up to 4096 |
+| `values` | `{}` | the build details and what they are without a `--define` |
+
+**The namespace** can't start with `std`, `blood`, `compiler`, `bag`, `bag_dev`, `bag_http`, `html`, `http`, `schedule` or `tls`: Blood
+or a package that `bag_http` needs has that name. A folder called `html` gets `html_files`.
+
+**Patterns** match the path inside the program, such as `static/site.css`. `*` is anything but `/`, `?` is one character, and `**`
+is any number of folders. A pattern without `/`, such as `*.map`, matches the file name in every folder.
+
+**Links** inside an embedded folder are followed. One that leads out of the folder is refused.
+
+## The command
+
+- `blood-bag init [FOLDER]` writes `blood-bag.json`. It doesn't replace one.
+- `blood-bag gen [--define NAME=TEXT]...` writes the code. If nothing changed, it writes nothing. It only replaces or removes files
+  it made itself. If it is stopped halfway, run it again.
+- `blood-bag check` exits 1 and names each file that was added, changed or removed since `gen`, and each generated file that was
+  edited by hand. Values given with `--define` make no difference. It also names `.blood` files in the output folder that `gen`
+  didn't make: move or delete those, since `gen` leaves them alone.
+
+The exit code is 0 for done, 1 for differences found by `check`, and 2 for a mistake in the command, the config or the files.
+
+Commit the output folder, with its `blood-bag.lock.json`, or generate it before every build.
+
+## The generated code
+
+For the namespace `assets`:
+
+| Call | Gives |
+|---|---|
+| `assets.text(path)` | the text as a `str`. Not copied, unless the file is compressed or over 8 MiB |
+| `assets.bytes(path)` | the contents as a `Vec<u8>`, copied |
+| `assets.file(path)` | the `bag.File` |
+| `assets.files()` | every file, in order of its path |
+| `assets.under("css")` | the files below a folder |
+| `assets.names.index_html()` | the `bag.File` of `index.html`. If the file is gone, this doesn't compile |
+| `assets.values.COMMIT` | a build detail, as a constant |
+| `assets.Embedded` | the layer for `bag.Files`, see below |
+
+The first three fail with `bag.Error`: `NotFound`, `NotText`, `Corrupt`, or in development mode `Unreadable`.
+
+Function names are the path in lowercase with `_` for everything but letters and digits. `1.txt` becomes `_1_txt`, a keyword such as
+`fn` becomes `fn_file`, and when two paths give the same name, the later one gets `_2`. The names are in `names.blood`.
+
+A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text` and `gzip`, and:
+
+| Call | Gives |
+|---|---|
+| `f.text()`, `f.bytes()` | as above |
+| `f.each_chunk { chunk => .. }` | the contents, a binary file at most 1 MiB at a time. A compressed file comes unpacked, in one piece |
+| `f.range(from, to)` | a part of the contents |
+| `f.stored()` | the contents as they are stored, which for a file with `gzip` is gzip |
+
+Text means valid UTF-8 without a NUL byte.
+
+## The service `bag.Files`
+
+`bag.Files.text(path)`, `.bytes(path)`, `.file(path)`, `.files()` and `.under(dir)` do the same through a Blood service. Your `main`
+picks where the files come from: `assets.Embedded`, or `bag_dev.Disk(..)` in development. `bag_http` uses this service too.
+
+## `bag_http.respond`
+
+```blood
+bag_http.respond(req, bag_http.Options { prefix: "/static/", index: "", cache_control: "max-age=3600" })
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `prefix` | `"/"` | the part of the URL before the embedded path. Starts and ends with `/` |
+| `index` | `"index.html"` | the file for a folder, `""` for none |
+| `cache_control` | `"no-cache"` | the `Cache-Control` header, `""` for none |
+
+It answers `GET` and `HEAD` with `Content-Type`, `ETag`, `304`, single byte ranges and, when the browser accepts it, the stored gzip
+form. A path that isn't embedded is a 404. A file is copied into memory for each answer.
+
+## Limits
+
+- **The binary grows** by the size of the files, as stored. Binary files take a seventh more, since they are stored as text: Blood
+  needs far too much memory to compile byte literals.
+- **Git must not change line endings** in the generated code, since it holds your files as they are. If you use `autocrlf`, add
+  `embedded/** -text` to `.gitattributes`. `blood-bag check` notices if it happened.
+- **Blood files inside an embedded folder** are loaded as your own code. List the folder in `package.blood`:
+  `unloaded: ["assets/*"]`.
+- **A library that others fetch must keep `dev` off.** Blood refuses `dbg` in a fetched package, and `disk` needs it, so
+  `blood check` fails in the project that uses the library.
+- **Compressed files are unpacked at every call.** Keep the result if you need it often.
+- **Two files with one name in different case** both work, but a case-insensitive disk can hold only one of them.
+- **Tested on x86_64 Linux** with Blood 0.0.28, and nowhere else yet.
+
+What we ran into in Blood itself is in [blood-findings.md](blood-findings.md).

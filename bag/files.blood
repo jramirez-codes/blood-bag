@@ -1,0 +1,21 @@
+namespace bag
+
+/// The embedded files as a service, for code that should run on the files in the binary and, while
+/// you develop, on the ones on disk. The generated `Embedded` layer needs no capability.
+pub service Files {
+    fn file(path: str) -> File fails { Error };
+    fn files() -> Vec<File> fails { Error };
+}
+
+/// The text of one file.
+pub fn Files.text(path: str) -> str needs { Files } fails { Error } { Files.file(path)?.text()? }
+
+/// The contents of one file.
+pub fn Files.bytes(path: str) -> Vec<u8> needs { Files } fails { Error } { Files.file(path)?.bytes()? }
+
+/// The files below a folder, in order of their path.
+pub fn Files.under(dir: str) -> Vec<File> needs { Files } fails { Error } {
+    let found = Files.files()?
+    found.retain { f => is_under(f.path, dir) }
+    found
+}

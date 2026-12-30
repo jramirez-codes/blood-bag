@@ -1,0 +1,35 @@
+namespace bag
+
+priv layer FilesFixed: Files {
+    fn file(path: str) -> File fails { Error } { find(path, 4, files_nth)? }
+    fn files() -> Vec<File> { all(4, files_nth) }
+}
+
+priv fn files_nth(i: u64) -> File {
+    let path: str = match i {
+        0 => "css"
+        1 => "css/a"
+        2 => "css/b"
+        _ => "css2/a"
+    }
+    let bytes = std.bytes.of_str(path)
+    File.from_bytes(path, bytes)
+}
+
+priv fn files_paths(files: Vec<File>) -> Vec<str> { [f.path.clone() for f in files] }
+
+test "the helpers of the service give one file or the files below a folder" {
+    provide { FilesFixed } {
+        assert Files.text("css/a")? == "css/a"
+        assert Files.bytes("css/b")? == std.bytes.of_str("css/b")
+        let below: Vec<str> = ["css/a", "css/b"]
+        assert files_paths(Files.under("css")?) == below
+        assert files_paths(Files.under("css/")?) == below
+        assert Files.under("")?.len() == 4
+        assert Files.under("js")?.is_empty()
+        let text = try Files.text("nope")
+        assert text is .Err(.NotFound { .. })
+        let bytes = try Files.bytes("nope")
+        assert bytes is .Err(.NotFound { .. })
+    }
+}

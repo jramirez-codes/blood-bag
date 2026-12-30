@@ -1,0 +1,86 @@
+// Literals for the generated code. Nothing that goes through here can end its literal or comment.
+namespace blood_bag
+
+/// The most characters of a path that a doc comment shows.
+const LITERAL_COMMENT: u64 = 200
+
+/// Appends `text` as a raw string, which is verbatim: `$`, `{` and `\` need no escape.
+pub fn push_text_literal(mut out: std.bytes.Bytes, text: str) {
+    literal_raw(mut out, text)
+}
+
+/// The same for the bytes of a text, so that a file needn't be copied into a `str` first.
+priv fn literal_raw(mut out: std.bytes.Bytes, text: [u8]) {
+    let hashes = literal_hashes(text)
+    out.push_byte('r')
+    literal_push_hashes(mut out, hashes)
+    out.push_byte('"')
+    out.push_bytes(text)
+    out.push_byte('"')
+    literal_push_hashes(mut out, hashes)
+}
+
+/// One more than the longest run of `#` that follows a quote, so nothing in the text closes it.
+priv fn literal_hashes(text: [u8]) -> u64 {
+    let longest: u64 = 0
+    let run: u64 = 0
+    let quoted = false
+    for c in text {
+        if c == '"' {
+            quoted = true
+            run = 0
+        } else if c == '#' && quoted {
+            run += 1
+            if run > longest { longest = run }
+        } else {
+            quoted = false
+        }
+    }
+    longest + 1
+}
+
+priv fn literal_push_hashes(mut out: std.bytes.Bytes, count: u64) {
+    for _ in 0..count {
+        out.push_byte('#')
+    }
+}
+
+/// Appends `bytes` as text for `bag.lend`: 7 bits in each character, lowest first, so 8 characters
+/// for 7 bytes.
+priv fn literal_pack(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let whole = bytes.len() / 7 * 7
+    let at: u64 = 0
+    while at < whole {
+        let word: u64 = 0
+        for j in 0u64..7 {
+            word = word | (bytes[at + j].to_u64() << (8 * j))
+        }
+        for j in 0u64..8 {
+            out.push_byte(((word >> (7 * j)) & 127).to_u8())
+        }
+        at += 7
+    }
+    let rest = bytes.len() - whole
+    if rest == 0 { return }
+    let word: u64 = 0
+    for j in 0u64..rest {
+        word = word | (bytes[whole + j].to_u64() << (8 * j))
+    }
+    for j in 0u64..rest + 1 {
+        out.push_byte(((word >> (7 * j)) & 127).to_u8())
+    }
+}
+
+/// Appends `path` for a one-line comment: every character that isn't printable ASCII, and the
+/// backtick, becomes `?`.
+priv fn literal_comment(mut out: std.bytes.Bytes, path: str) {
+    let shown: u64 = 0
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        // A continuation byte belongs to the character before it.
+        if c >= 0x80 && c < 0xc0 { continue }
+        if shown == LITERAL_COMMENT { break }
+        out.push_byte(if c >= ' ' && c <= '~' && c != '`' { c } else { '?' })
+        shown += 1
+    }
+}

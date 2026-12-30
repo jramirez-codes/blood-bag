@@ -1,0 +1,60 @@
+namespace blood_bag
+
+priv fn literal_test_text(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    push_text_literal(mut out, text)
+    out.to_str() ?? "invalid"
+}
+
+priv fn literal_test_comment(path: str) -> str {
+    let out = std.bytes.Bytes.new()
+    literal_comment(mut out, path)
+    out.to_str() ?? "invalid"
+}
+
+test "a text literal takes more marks than any quote in the text" {
+    assert literal_test_text("") == "r#\"\"#"
+    assert literal_test_text("\"") == "r#\"\"\"#"
+    assert literal_test_text("\"#") == "r##\"\"#\"##"
+    assert literal_test_text("\"###\"##") == "r####\"\"###\"##\"####"
+    assert literal_test_text("say \"hi\"") == "r#\"say \"hi\"\"#"
+    assert literal_test_text("### \"x#") == "r#\"### \"x#\"#"
+}
+
+test "a text literal keeps its text as it is" {
+    assert literal_test_text(r"$x ${y}") == r##"r#"$x ${y}"#"##
+    assert literal_test_text("a\r\nb\\n") == "r#\"a\r\nb\\n\"#"
+}
+
+priv fn literal_test_pack(bytes: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    literal_pack(mut out, bytes)
+    out.into_vec()
+}
+
+test "packed bytes are 7-bit text, 8 characters for 7 bytes, and unpack to the same" {
+    let want: Vec<u8> = [0x7f, 0x01]
+    assert literal_test_pack([0xff]) == want
+    let all: Vec<u8> = []
+    for i in 0u64..600 {
+        let packed = literal_test_pack(all)
+        assert packed.len() == (all.len() * 8 + 6) / 7
+        for c in packed {
+            assert c < 128
+        }
+        let back: Vec<u8> = []
+        bag.lend(packed) { chunk => back.push_bytes(chunk) }
+        assert back == all
+        all.push((i * 167 % 256).to_u8())
+    }
+}
+
+test "a comment is one line of printable ASCII without backticks" {
+    assert literal_test_comment("a\nb\rc\td`e") == "a?b?c?d?e"
+    assert literal_test_comment("é\u{202e}.txt") == "??.txt"
+    let long = ""
+    for _ in 0u64..300 {
+        long.push("é")
+    }
+    assert literal_test_comment(long).len() == 200
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "bag_dev"
+    version: "0.1.0"
+    caps: [.Fs]
+    deps: [Dep { name: "bag" }]
+}

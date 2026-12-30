@@ -1,0 +1,12 @@
+Package {
+    name: "site"
+    version: "0.1.0"
+    entry: "site.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bag" }
+        Dep { name: "bag_dev", caps: [.Fs] }
+        Dep { name: "bag_http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

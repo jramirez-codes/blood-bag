@@ -1,0 +1,246 @@
+namespace bag
+
+const FILE_HELLO: str = "hello world\n"
+
+const FILE_C0: [u8; 6] = b"hello "
+const FILE_C1: [u8; 1] = b"w"
+const FILE_C2: [u8; 5] = b"orld\n"
+
+priv fn file_visit(chunk: u64, sink: [u8] -> ()) {
+    match chunk {
+        0 => sink(FILE_C0[..])
+        1 => sink(FILE_C1[..])
+        2 => sink(FILE_C2[..])
+        _ => {}
+    }
+}
+
+priv fn file_visit_none(chunk: u64, sink: [u8] -> ()) {}
+
+/// The gzip of `FILE_HELLO`, lent in three chunks, the first of one byte.
+priv fn file_visit_packed(chunk: u64, sink: [u8] -> ()) {
+    let packed = file_pack(FILE_HELLO)
+    let n = packed.len()
+    match chunk {
+        0 => sink(packed.view_of()[0..1])
+        1 => sink(packed.view_of()[1..8])
+        2 => sink(packed.view_of()[8..n])
+        _ => {}
+    }
+}
+
+priv fn file_pack(text: str) -> Vec<u8> { std.compress.gzip.compress(std.bytes.of_str(text)) }
+
+priv fn file_make(len: u64, gzip: bool, move body: Body) -> File {
+    File { path: "f.txt", len, mime: "text/plain", hash: "00", is_text: true, gzip, body }
+}
+
+/// `FILE_HELLO` as kind 0 (text), 1 (chunks) or 2 (owned). A packed text body can't exist: gzip
+/// is not UTF-8, so kind 0 is only plain.
+priv fn file_plain(kind: u64) -> File {
+    let body: Body = match kind {
+        0 => .Text(FILE_HELLO.clone())
+        1 => .Chunks { count: 3, visit: file_visit }
+        _ => .Owned(std.bytes.of_str(FILE_HELLO))
+    }
+    file_make(12, false, body)
+}
+
+priv fn file_empty(kind: u64) -> File {
+    let body: Body = match kind {
+        0 => .Text("")
+        1 => .Chunks { count: 0, visit: file_visit_none }
+        _ => .Owned([])
+    }
+    file_make(0, false, body)
+}
+
+priv fn file_lent(f: File) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    f.each_chunk { chunk => out.push_bytes(chunk) }?
+    out
+}
+
+priv fn file_check_contents(f: File, want: str, stored: Vec<u8>) fails { Error } {
+    let bytes = std.bytes.of_str(want)
+    assert f.bytes()? == bytes
+    assert f.text()? == want
+    assert f.stored() == stored
+    assert file_lent(f)? == bytes
+    assert f.range(0, std.u64.MAX)? == bytes
+}
+
+test "a plain file of every body gives its contents" {
+    for kind in 0u64..3 {
+        file_check_contents(file_plain(kind), FILE_HELLO, std.bytes.of_str(FILE_HELLO))?
+    }
+}
+
+test "an empty file of every body gives nothing" {
+    for kind in 0u64..3 {
+        file_check_contents(file_empty(kind), "", [])?
+    }
+}
+
+test "a chunked file is lent a chunk at a time" {
+    let sizes: Vec<u64> = []
+    file_plain(1).each_chunk { chunk => sizes.push(chunk.len()) }?
+    let want: Vec<u64> = [6, 1, 5]
+    assert sizes == want
+}
+
+test "a gzip file gives the unpacked contents and stores the packed ones" {
+    let packed = file_pack(FILE_HELLO)
+    let owned = file_make(12, true, .Owned(packed.clone()))
+    file_check_contents(owned, FILE_HELLO, packed)?
+    let chunked = file_make(12, true, .Chunks { count: 3, visit: file_visit_packed })
+    file_check_contents(chunked, FILE_HELLO, packed)?
+    assert chunked.range(4, 8)? == std.bytes.of_str("o wo")
+}
+
+test "an empty gzip file of every body that can hold gzip gives nothing" {
+    let packed = file_pack("")
+    file_check_contents(file_make(0, true, .Owned(packed.clone())), "", packed)?
+}
+
+priv fn file_check_corrupt(f: File) {
+    let bytes = try f.bytes()
+    assert bytes is .Err(.Corrupt { .. })
+    let text = try f.text()
+    assert text is .Err(.Corrupt { .. })
+    let lent = try file_lent(f)
+    assert lent is .Err(.Corrupt { .. })
+    let part = try f.range(0, 1)
+    assert part is .Err(.Corrupt { .. })
+}
+
+test "corrupt gzip fails with Corrupt" {
+    file_check_corrupt(file_make(12, true, .Owned(std.bytes.of_str(FILE_HELLO))))
+    file_check_corrupt(file_make(0, true, .Owned([])))
+    let flipped = file_pack(FILE_HELLO)
+    let last = flipped.len() - 1
+    flipped[last] = flipped[last] ^ 0xff
+    file_check_corrupt(file_make(12, true, .Owned(flipped)))
+}
+
+test "gzip cut at any point fails with Corrupt" {
+    let packed = file_pack(FILE_HELLO)
+    for end in 0u64..packed.len() {
+        file_check_corrupt(file_make(12, true, .Owned(packed.view_of()[0..end].to_vec())))
+    }
+}
+
+test "gzip that unpacks to more or less than len fails with Corrupt" {
+    for len in [0u64, 11, 13, std.u64.MAX] {
+        file_check_corrupt(file_make(len, true, .Owned(file_pack(FILE_HELLO))))
+    }
+}
+
+test "the text of a file that is not text fails with NotText" {
+    let f = File.from_bytes("a.bin", [0])
+    let got = try f.text()
+    assert got is .Err(.NotText { .. })
+}
+
+test "a range cuts across chunk borders and to the length of the file" {
+    for kind in 0u64..3 {
+        let f = file_plain(kind)
+        assert f.range(4, 8)? == std.bytes.of_str("o wo")
+        assert f.range(6, 7)? == std.bytes.of_str("w")
+        assert f.range(7, 100)? == std.bytes.of_str("orld\n")
+        assert f.range(3, 3)?.is_empty()
+        assert f.range(8, 4)?.is_empty()
+        assert f.range(12, 20)?.is_empty()
+        assert f.range(100, 200)?.is_empty()
+        assert f.range(std.u64.MAX, std.u64.MAX)?.is_empty()
+        assert f.range(std.u64.MAX, 0)?.is_empty()
+    }
+    for kind in 0u64..3 {
+        assert file_empty(kind).range(0, std.u64.MAX)?.is_empty()
+    }
+}
+
+test "text is UTF-8 with no NUL byte" {
+    let empty: Vec<u8> = []
+    let nul: Vec<u8> = ['a', 0, 'b']
+    let high: Vec<u8> = [0xff]
+    let cut: Vec<u8> = [0xe2, 0x82]
+    let bom: Vec<u8> = [0xef, 0xbb, 0xbf, 'a', '\r', '\n']
+    assert is_text(empty)
+    assert !is_text(nul)
+    assert !is_text(high)
+    assert !is_text(cut)
+    assert is_text(bom)
+}
+
+test "a file made from bytes is described by its contents and its path" {
+    let empty = File.from_bytes("a", [])
+    assert empty.len == 0
+    assert empty.is_text
+    assert !empty.gzip
+    assert empty.mime == "text/plain"
+    assert empty.hash == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    let page = File.from_bytes("web/index.html", std.bytes.of_str(FILE_HELLO))
+    assert page.path == "web/index.html"
+    assert page.len == 12
+    assert page.mime == "text/html"
+    assert page.hash.len() == 64
+    assert page.bytes()? == std.bytes.of_str(FILE_HELLO)
+    assert File.from_bytes("logo.png", [0]).mime == "image/png"
+    assert File.from_bytes("a.zzqq", std.bytes.of_str("x")).mime == "text/plain"
+    assert File.from_bytes("a.zzqq", [0]).mime == "application/octet-stream"
+}
+
+/// Seven files in order of their path's bytes.
+priv fn file_nth(i: u64) -> File {
+    let path: str = match i {
+        0 => "a"
+        1 => "a/b"
+        2 => "b"
+        3 => "c"
+        4 => "d/e"
+        5 => "m"
+        _ => "z"
+    }
+    File.from_bytes(path, [])
+}
+
+priv fn file_check_missing(path: str, count: u64) {
+    let got = try find(path, count, file_nth)
+    assert got is .Err(.NotFound { .. })
+}
+
+test "find gives every file of a list of 0, 1, 2 and 7 and nothing else" {
+    for count in [0u64, 1, 2, 7] {
+        for i in 0u64..count {
+            let path = file_nth(i).path.clone()
+            assert find(path, count, file_nth)?.path == path
+        }
+        for i in count..7 {
+            let path = file_nth(i).path.clone()
+            file_check_missing(path, count)
+        }
+        for path in ["", "0", "a/", "a0", "bb", "cc", "e", "y", "zz"] {
+            file_check_missing(path, count)
+        }
+    }
+}
+
+test "all gives the files in order" {
+    assert all(0, file_nth).is_empty()
+    let got = [f.path.clone() for f in all(3, file_nth)]
+    let want: Vec<str> = ["a", "a/b", "b"]
+    assert got == want
+}
+
+test "a folder holds what is below it and not its namesakes" {
+    assert is_under("css/a", "css")
+    assert is_under("css/a", "css/")
+    assert is_under("css/a/b", "css")
+    assert !is_under("css2/a", "css")
+    assert !is_under("css2/a", "css/")
+    assert !is_under("css", "css")
+    assert !is_under("css", "css/")
+    assert is_under("css", "")
+    assert is_under("css/a", "")
+}

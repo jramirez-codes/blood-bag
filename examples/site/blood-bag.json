@@ -1,0 +1,6 @@
+{
+  "folders": ["assets"],
+  "compress": true,
+  "dev": true,
+  "values": { "commit": "a working copy" }
+}

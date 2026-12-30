@@ -68,7 +68,7 @@ priv fn render_test_random(count: u64) -> Vec<u8> {
 test "the sample gives the expected names, index and data" {
     let assets = render_test_sample()
     let outputs = render(render_test_config(false, false), assets, [])?
-    assert render_test_names(outputs) == "index.blood names.blood data_0000.blood "
+    assert render_test_names(outputs) == "index.blood names.blood data_0000.blood .gitattributes "
 
     let page = std.enc.hex_str(std.hash.blake3(assets[0].bytes)[..])
     let logo = std.enc.hex_str(std.hash.blake3(assets[1].bytes)[..])
@@ -174,7 +174,7 @@ test "one file and no file need no match" {
     assert render_test_text(one, "dev.blood").contains("priv fn source(_i: u64) -> str { r#\"assets/a\"# }\n")
 
     let none = render(render_test_config(false, true), [], [])?
-    assert render_test_names(none) == "index.blood names.blood dev.blood "
+    assert render_test_names(none) == "index.blood names.blood dev.blood .gitattributes "
     assert render_test_text(none, "index.blood").contains("const COUNT: u64 = 0\n")
 }
 
@@ -185,7 +185,7 @@ test "values and dev files are there only when asked for" {
 
     let values: Vec<Value> = [Value { name: "commit", text: "a\"#b" }, Value { name: "tag", text: "" }]
     let all = render(render_test_config(false, true), render_test_sample(), values)?
-    assert render_test_names(all) == "index.blood names.blood data_0000.blood values.blood dev.blood "
+    assert render_test_names(all) == "index.blood names.blood data_0000.blood values.blood dev.blood .gitattributes "
     let text = render_test_text(all, "values.blood")
     assert text.ends_with("namespace app.x.values\n\npub const COMMIT: str = r##\"a\"#b\"##\npub const TAG: str = r#\"\"#\n")
     let dev = render_test_text(all, "dev.blood")
@@ -231,7 +231,7 @@ test "compression is kept only when it saves enough" {
 test "a file is split after 1 MiB and data files after 8 MiB of source" {
     let whole: Vec<u8> = Vec.filled(bag.MAX_CHUNK, 0xff)
     let one = render(render_test_config(false, false), [render_test_asset("a", whole)], [])?
-    assert render_test_names(one) == "index.blood names.blood data_0000.blood "
+    assert render_test_names(one) == "index.blood names.blood data_0000.blood .gitattributes "
     assert render_test_count(render_test_text(one, "data_0000.blood"), "const B0_") == 1
 
     let over: Vec<u8> = Vec.filled(bag.MAX_CHUNK + 1, 0xff)
@@ -241,7 +241,7 @@ test "a file is split after 1 MiB and data files after 8 MiB of source" {
 
     let large: Vec<u8> = Vec.filled(8 * bag.MAX_CHUNK, 0xff)
     let split = render(render_test_config(false, false), [render_test_asset("a", large)], [])?
-    assert render_test_names(split) == "index.blood names.blood data_0000.blood data_0001.blood "
+    assert render_test_names(split) == "index.blood names.blood data_0000.blood data_0001.blood .gitattributes "
     let last = render_test_text(split, "data_0001.blood")
     assert render_test_count(last, "const B0_") == 2
     assert last.contains("pub fn visit_0(")
@@ -260,7 +260,7 @@ test "a hostile name stays in its comment and its literal" {
 test "every generated file is sealed" {
     let values: Vec<Value> = [Value { name: "commit", text: "abc" }]
     let outputs = render(render_test_config(true, true), render_test_sample(), values)?
-    assert outputs.len() == 5
+    assert outputs.len() == 6
     for output in outputs {
         assert seal_is_right(output.bytes)
     }
@@ -272,13 +272,13 @@ priv fn render_test_folder_config(dev: bool) -> Config {
 
 test "with a development folder, the output folder holds no dbg" {
     let outputs = render(render_test_folder_config(true), render_test_sample(), [])?
-    assert render_test_names(outputs) == "index.blood names.blood data_0000.blood "
+    assert render_test_names(outputs) == "index.blood names.blood data_0000.blood .gitattributes "
     for output in outputs { assert !render_test_text(outputs, output.name).contains("dbg(") }
 }
 
 test "the development folder's file stands alone" {
     let outputs = render_dev_folder(render_test_folder_config(true), render_test_sample())?
-    assert render_test_names(outputs) == "dev.blood "
+    assert render_test_names(outputs) == "dev.blood .gitattributes "
     assert seal_is_right(outputs[0].bytes)
     let text = render_test_text(outputs, "dev.blood")
     assert text.contains("\nnamespace app.x_dev\n")
@@ -312,4 +312,14 @@ test "without a development folder, disk stays in the output folder" {
     assert render_dev_folder(config, render_test_sample())?.is_empty()
     let outputs = render(config, render_test_sample(), [])?
     assert render_test_text(outputs, "dev.blood").contains("    }\n}\n\npriv fn embedded_path(i: u64) -> str { at(i).path }\n\npriv fn source(")
+}
+
+test "both folders get the same .gitattributes" {
+    let outputs = render(render_test_folder_config(false), render_test_sample(), [])?
+    let dev = render_dev_folder(render_test_folder_config(false), render_test_sample())?
+    let text = "# Generated by blood-bag. Do not edit: change the files or blood-bag.json, then run `blood-bag gen`.\n* -text linguist-generated\n"
+    assert render_test_unsealed(outputs, ".gitattributes") == text
+    assert render_test_unsealed(dev, ".gitattributes") == text
+    assert !render_test_text(outputs, ".gitattributes").contains("\r")
+    assert render_test_text(dev, ".gitattributes") == render_test_text(outputs, ".gitattributes")
 }

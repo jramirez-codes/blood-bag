@@ -52,6 +52,7 @@ pub fn render(config: Config, assets: Vec<Asset>, values: Vec<Value>) -> Vec<Out
     if config.dev && config.dev_out.is_empty() {
         out.push(Output { name: "dev.blood", bytes: render_dev(ns, assets) })
     }
+    out.push(Output { name: ATTRIBUTES_NAME.clone(), bytes: render_attributes() })
     render_seal(mut out)
     out
 }
@@ -63,8 +64,14 @@ pub fn render_dev_folder(config: Config, assets: Vec<Asset>) -> Vec<Output> fail
     // It is another package's file, so it has a namespace of its own and lists the paths itself.
     let out: Vec<Output> = []
     out.push(Output { name: "dev.blood", bytes: render_dev_alone("${config.ns}_dev", assets) })
+    out.push(Output { name: ATTRIBUTES_NAME.clone(), bytes: render_attributes() })
     render_seal(mut out)
     out
+}
+
+/// The `.gitattributes` of a folder of generated files: the header with `#`, and one rule for all.
+priv fn render_attributes() -> Vec<u8> {
+    std.bytes.of_str("#${RENDER_HEADER[2..]}* -text linguist-generated\n")
 }
 
 priv fn render_seal(mut outputs: Vec<Output>) {

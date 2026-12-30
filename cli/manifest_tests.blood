@@ -75,3 +75,12 @@ test "only the names of generated files are accepted in files" {
     }
     assert manifest_test_message(manifest_test_json("", "\"data_0000.blood\": \"$h\"", "")) == ""
 }
+
+test ".gitattributes is accepted in files, and no name like it" {
+    let h = manifest_test_hash()
+    assert manifest_test_message(manifest_test_json("", "\".gitattributes\": \"$h\"", "")) == ""
+    let refused = ["../.gitattributes", "a/.gitattributes", ".gitattributes/", ".gitattributes.blood", "x.gitattributes", ".GITATTRIBUTES", ".gitattributes ", ".gitignore", "gitattributes"]
+    for name in refused {
+        assert manifest_test_message(manifest_test_json("", "\"$name\": \"$h\"", "")).contains("not a generated file name")
+    }
+}

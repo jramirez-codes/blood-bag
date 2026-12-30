@@ -54,6 +54,14 @@ checks() { # one change at a time, on a small project
     mv "$app/files/b.txt" "$app/b"; expect "$1" 'removed'; mv "$app/b" "$app/files/b.txt"
     echo '// mine' >> "$app/embedded/files/index.blood"; expect "$1" 'edited by hand'
     dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
+    # Without the lock, the checksums say which files gen may replace.
+    echo 3 > "$app/files/b.txt"; rm "$app/embedded/files/blood-bag.lock.json"
+    dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
+    echo '// mine' >> "$app/embedded/files/index.blood"; rm "$app/embedded/files/blood-bag.lock.json"
+    if dev/blood --sh "cd $app && $root/blood-bag gen" 2>/dev/null; then echo "gen replaced an edited file" >&2; return 1; fi
+    grep -qx '// mine' "$app/embedded/files/index.blood" || { echo "the edit is gone" >&2; return 1; }
+    rm "$app/embedded/files/index.blood"
+    dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
 }
 
 fetched() { # projects of their own, outside any workspace, that fetch the packages from a Git URL

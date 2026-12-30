@@ -6,11 +6,11 @@
     "site.css": "9313f45ad43d36de54bc0eb88c0ae5278f836353aa095b68391e7db61903b17d"
   },
   "files": {
-    "data_0000.blood": "4313beeaf04de85aeedcb869691796eb7b620370c031e224e9ccd78355f4720a",
-    "dev.blood": "85716b2d452be99da2f4bf28c212746165010d03daaea7a2e7fa258619bda430",
-    "index.blood": "2d02ce40d904e5fc289f9285304a87840d90de30e3d10f7bd2df1c32a7dcf6f6",
-    "names.blood": "390930c58a69fa3a0e7a2cd555a160f7ed0720a9e764b00cca0252bd546f9acc",
-    "values.blood": "842587f52d919e574304591009aa0c7c706c40f786078460241880ea9fc967bb"
+    "data_0000.blood": "b5cead3c89c6c8f386d34d26b1ca77314e5db05b318dff29689332d4ce82fdb5",
+    "dev.blood": "d678fa6c2c2792524941c335d0fbd14fe89c7fa363eb9f312c2cbd4ef266976e",
+    "index.blood": "b301e034ad224b61b916b3a4f507eebc72d2f723cac579fbcfec2be4249ebe19",
+    "names.blood": "7a5d72cf2deca7f771f92a53c418d6817d13570677547e4c0c7478fc2d1a4e31",
+    "values.blood": "1c39fead6eb7c35b8bfd4b9de733add5203c91fbdbe4826eea89fd9b23c4ca3e"
   },
   "values": {
     "commit": "a working copy"

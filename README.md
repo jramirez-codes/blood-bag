@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/jramirez-codes/blood-bag/actions/workflows/ci.yml"><img src="https://github.com/jramirez-codes/blood-bag/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written_in-Blood_0.0.28-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="Written in Blood 0.0.28"></a>
-  <img src="https://img.shields.io/badge/status-early_development-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="Status: early development">
+  <a href="https://bloodpkg.org/pkg/jramirez-codes/blood-bag/bag/"><img src="https://img.shields.io/badge/BloodPkg-bag-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="bag on BloodPkg"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="MIT license"></a>
 </p>
 
@@ -33,7 +33,7 @@ texts. You ship one binary, and nothing can go missing next to it.
 Build the command. You need [Blood](https://blood-lang.org) 0.0.28:
 
 ```sh
-git clone https://github.com/jramirez-codes/blood-bag
+git clone --branch v0.1.0 https://github.com/jramirez-codes/blood-bag
 cd blood-bag
 blood build blood_bag.main --release -o blood-bag   # put it somewhere on your PATH
 ```
@@ -41,7 +41,7 @@ blood build blood_bag.main --release -o blood-bag   # put it somewhere on your P
 Then, in the folder of your own `package.blood`, with your files in `assets/`:
 
 ```sh
-blood pkg add https://github.com/jramirez-codes/blood-bag.git --branch main --path bag
+blood pkg add github:jramirez-codes/blood-bag@v0.1.0 --path bag
 blood-bag init assets   # writes the config, blood-bag.json
 blood-bag gen           # writes the Blood code, into embedded/assets
 ```

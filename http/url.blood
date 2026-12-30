@@ -1,0 +1,26 @@
+namespace bag_http
+
+/// The URL of the embedded file `path` with its hash, such as `/site.css?v=<hash>`. `respond` lets
+/// browsers keep the answer to it for good, and a changed file gets a new URL. Pass the `options`
+/// that `respond` gets.
+pub fn url(path: str, options: Options = Options {}) -> str needs { bag.Files } fails { bag.Error } {
+    let file = bag.Files.file(path)?
+    let out = options.prefix.clone()
+    let first = true
+    for part in path.split("/") {
+        if !first { out.push("/") }
+        first = false
+        std.url.encode_component(mut out, part)
+    }
+    out.push("?v=")
+    std.url.encode_component(mut out, file.hash)
+    out
+}
+
+/// Whether the query's `v` is the hash of `file` as it is now.
+priv fn url_is_current(req: http.Request, file: bag.File) -> bool {
+    if file.hash.is_empty() { return false }
+    let query = std.text.from_utf8_slice(req.query()) catch { std.Malformed { .. } => return false }
+    let asked = std.url.query_param(query, "v") catch { NotFound { .. } | std.Malformed { .. } => return false }
+    asked == file.hash
+}

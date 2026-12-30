@@ -350,3 +350,62 @@ test "If-Match with another ETag is a 412, also for a range" {
     }
     assert respond_head("/index.html", "If-Match: \"old\"").status == 412
 }
+
+/// `page.txt` with `text` as its contents, held as a `.Text` body or as an `.Owned` one.
+layer RespondBodyFiles(move text: str, move as_text: bool): bag.Files {
+    fn file(path: str) -> bag.File fails { bag.Error } {
+        if path != "page.txt" { fail bag.Error.NotFound { path: path.clone() } }
+        let file = respond_test_file(path, std.bytes.of_str(text))
+        if as_text { file.body = .Text(text.clone()) }
+        file
+    }
+
+    fn files() -> Vec<bag.File> { [] }
+}
+
+priv fn respond_body(method: http.Method, text: str, as_text: bool, headers: str = "") -> http.Response {
+    provide { RespondBodyFiles(text.clone(), as_text), RespondTestApp } { http.call(method, "/page.txt", headers) }
+}
+
+priv fn respond_wire(move res: http.Response) -> Vec<u8> {
+    let wire = std.bytes.Bytes.new()
+    http.write_response(mut wire, move res, std.bytes.of_str(""), false, http.BodyMode.Full)
+    std.bytes.Bytes.into_vec(move wire)
+}
+
+test "a text body is answered as text, with the same bytes as an owned one" {
+    for text in [RESPOND_PAGE, ""] {
+        let res = respond_body(http.Method.Get, text, true)
+        let owned = respond_body(http.Method.Get, text, false)
+        assert res.body is .Text(_)
+        assert owned.body is .Bytes(_)
+        assert res.status == 200
+        assert res.status == owned.status
+        assert res.content_type == owned.content_type
+        assert res.headers == owned.headers
+        assert res.body.as_bytes() == owned.body.as_bytes()
+        assert respond_text(res) == text
+        assert respond_wire(move res) == respond_wire(move owned)
+    }
+}
+
+test "HEAD and a range of a text body are the same as of an owned one" {
+    let cases: Vec<(http.Method, str, u16)> = [
+        (http.Method.Head, "", 200),
+        (http.Method.Get, "Range: bytes=2-5", 206),
+    ]
+    for (method, headers, status) in cases {
+        let res = respond_body(method, RESPOND_PAGE, true, headers)
+        let owned = respond_body(method, RESPOND_PAGE, false, headers)
+        assert res.status == status
+        assert res.status == owned.status
+        assert res.content_type == owned.content_type
+        assert res.headers == owned.headers
+        assert res.body.len() == owned.body.len()
+        assert res.body.as_bytes() == owned.body.as_bytes()
+        assert !(res.body is .Text(_))
+        assert respond_wire(move res) == respond_wire(move owned)
+    }
+    let part = respond_body(http.Method.Get, RESPOND_PAGE, true, "Range: bytes=2-5")
+    assert part.body is .Bytes(_)
+}

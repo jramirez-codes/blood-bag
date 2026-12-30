@@ -24,6 +24,8 @@ A Blood library, and the command that generates code for it, which embed files i
 - `dbg` calls `Show` in a development build only. The generated `disk` relies on it to refuse release builds.
 - CI also runs on ARM Linux and macOS 15. macOS has no Docker there: `dev/install-macos` installs Blood on the runner and `BLOOD_BAG_NATIVE=1`
   makes `dev/blood` use it. So `dev/` scripts must work with bash 3.2 and BSD tools. APFS refuses file names that aren't UTF-8.
+- Cloning a `str` constant copies nothing, and `http` sends `Body.Text` like `Body.Bytes`, with one copy into its send buffer. A 4 MB
+  text through `respond`: 472 bytes of heap and 1.2 us as `.Text`, 4,000,480 bytes and 0.1 ms as `.Bytes`.
 - Limits and bugs, with the programs that show them: `docs/blood-findings.md`.
 Measure again before relying on anything else, and write what you find here.
 

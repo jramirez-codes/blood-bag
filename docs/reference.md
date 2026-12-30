@@ -86,10 +86,29 @@ bag_http.respond(req, bag_http.Options { prefix: "/static/", index: "", cache_co
 |---|---|---|
 | `prefix` | `"/"` | the part of the URL before the embedded path. Starts and ends with `/` |
 | `index` | `"index.html"` | the file for a folder, `""` for none |
-| `cache_control` | `"no-cache"` | the `Cache-Control` header, `""` for none |
+| `cache_control` | `"no-cache"` | the `Cache-Control` header, `""` for none. A URL with the file's hash has its own, see below |
 
 It answers `GET` and `HEAD` with `Content-Type`, `ETag`, `304`, single byte ranges and, when the browser accepts it, the stored gzip
-form. A path that isn't embedded is a 404. A file is copied into memory for each answer.
+form. A path that isn't embedded is a 404. A file is copied into memory for each answer, and `http`
+copies it once more to send it. A text that is stored plain in one piece (up to 8 MiB) skips the first copy.
+
+## `bag_http.url`
+
+```blood
+bag_http.url("site.css")?                                                // /site.css?v=<hash>
+bag_http.url("img/a b.png", bag_http.Options { prefix: "/static/" })?    // /static/img/a%20b.png?v=<hash>
+```
+
+The URL of an embedded file with its hash, for links in pages that your program writes. Give it the options that `respond` gets. It
+reads through `bag.Files`, as `respond` does, so in development mode the hash is that of the file on disk. A path that isn't there
+fails with `bag.Error.NotFound`.
+
+While `v` is the file's current hash, `respond` answers with `Cache-Control: public, max-age=31536000, immutable`, whatever
+`cache_control` says: browsers and proxies keep the file for a year and don't ask again. With any other `v`, or none, the answer has
+`cache_control`, so an old URL gets the new file but is never kept for good.
+
+`public` lets a shared cache, such as a CDN, store the file. If only some visitors may see your files, don't put a cache that others
+share in front of them, or replace the header of the answer.
 
 ## Limits
 

@@ -89,7 +89,8 @@ bag_http.respond(req, bag_http.Options { prefix: "/static/", index: "", cache_co
 | `cache_control` | `"no-cache"` | the `Cache-Control` header, `""` for none. A URL with the file's hash has its own, see below |
 
 It answers `GET` and `HEAD` with `Content-Type`, `ETag`, `304`, single byte ranges and, when the browser accepts it, the stored gzip
-form. A path that isn't embedded is a 404. A file is copied into memory for each answer.
+form. A path that isn't embedded is a 404. A file is copied into memory for each answer, and `http`
+copies it once more to send it. A text that is stored plain in one piece (up to 8 MiB) skips the first copy.
 
 ## `bag_http.url`
 

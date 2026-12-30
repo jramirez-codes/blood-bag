@@ -22,6 +22,8 @@ A Blood library, and the command that generates code for it, which embed files i
 - As byte literals, 1 MB of random bytes: 1.4 s for a release build. 4 MB in four chunks: 3.4 s. The binary grows by the size of the data.
 - Many calls to one large `match` whose arms hold a function pointer make `check` take minutes. Hence one function per file in `names.blood`.
 - `dbg` calls `Show` in a development build only. The generated `disk` relies on it to refuse release builds.
+- Cloning a `str` constant copies nothing, and `http` sends `Body.Text` like `Body.Bytes`, with one copy into its send buffer. A 4 MB
+  text through `respond`: 472 bytes of heap and 1.2 us as `.Text`, 4,000,480 bytes and 0.1 ms as `.Bytes`.
 - Limits and bugs, with the programs that show them: `docs/blood-findings.md`.
 Measure again before relying on anything else, and write what you find here.
 

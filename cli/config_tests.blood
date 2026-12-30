@@ -82,6 +82,11 @@ test "config: default namespace and output" {
     assert config_test_defaults("is") == "is_files embedded/is_files"
     assert config_test_defaults("std") == "std_files embedded/std_files"
     assert config_test_defaults("bag") == "bag_files embedded/bag_files"
+    for name in ["html", "http", "schedule", "tls"] {
+        assert config_test_defaults("web/$name") == "${name}_files embedded/${name}_files"
+        assert config_test_refused_key("\"namespace\": \"$name.x\"", "which is taken")
+        assert Config.parse("{\"folders\": [\"a\"], \"namespace\": \"x.$name\"}")?.ns == "x.$name"
+    }
     assert Config.parse(r#"{"folders": ["a"], "namespace": "x.std"}"#)?.out == "embedded/x_std"
 }
 

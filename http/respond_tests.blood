@@ -337,3 +337,16 @@ test "no header holds a CR or LF of its own" {
         assert !line.starts_with("X-Evil")
     }
 }
+
+test "If-Match with another ETag is a 412, also for a range" {
+    let etag = "\"${respond_hash(RESPOND_PAGE)}\""
+    for extra in ["", "\r\nRange: bytes=0-3"] {
+        let old = respond_get("/index.html", "If-Match: \"old\"$extra")
+        assert old.status == 412
+        assert old.body.len() == 0
+        let want: u16 = if extra.is_empty() { 200 } else { 206 }
+        assert respond_get("/index.html", "If-Match: $etag$extra").status == want
+        assert respond_get("/index.html", "If-Match: *$extra").status == want
+    }
+    assert respond_head("/index.html", "If-Match: \"old\"").status == 412
+}

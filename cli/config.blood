@@ -364,6 +364,8 @@ priv fn config_is_keyword(word: str) -> bool {
 priv fn config_is_reserved(word: str) -> bool {
     match word {
         "std" | "blood" | "compiler" | "bag" | "bag_dev" | "bag_http" => true
+        // The packages that `bag_http` brings in. Blood refuses a namespace that overlaps one.
+        "html" | "http" | "schedule" | "tls" => true
         _ => false
     }
 }

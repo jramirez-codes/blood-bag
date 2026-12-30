@@ -161,6 +161,8 @@ priv fn scan_leads_to(pattern: Vec<str>, names: Vec<str>) -> bool {
 /// Adds what the resolved folder `dir`, which is `rel` inside the embedded folder, holds. `open`
 /// has the resolved folders from the embedded one down to `dir`.
 priv fn scan_walk(config: Config, folder: ScanFolder, dir: str, rel: str, mut open: Vec<str>, mut found: ScanFound) needs { std.sys.Fs } fails { Fault } {
+    // `dir` is resolved, so this also finds the output folder below a link to one of its parents.
+    if !folder.out_real.is_empty() && scan_inside(folder.out_real, dir) { return }
     let here = scan_source(folder.path, rel)
     if open.len() > SCAN_MAX_DEPTH { fail scan_fault("${shown(here)} is nested too deeply") }
     let listing = try {

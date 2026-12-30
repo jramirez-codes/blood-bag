@@ -205,6 +205,13 @@ test "compression is kept only when it saves enough" {
     let unpacked = render(render_test_config(false, false), [render_test_asset("z", zeros)], [])?
     assert !render_test_text(unpacked, "names.blood").contains("gzip")
 
+    // Saves about 950 bytes, which is over 512 but under a tenth.
+    let mixed = render_test_random(19_000)
+    for _ in 0..1000 { mixed.push('a') }
+    assert mixed.len() - std.compress.gzip.compress(mixed).len() > 512
+    let plain = render(render_test_config(true, false), [render_test_asset("m", mixed)], [])?
+    assert !render_test_text(plain, "names.blood").contains("gzip")
+
     // Too small to save 512 bytes, and too random to save anything.
     let small: Vec<u8> = Vec.filled(400, 'a')
     let random = render_test_random(5000)

@@ -152,3 +152,20 @@ pub layer Disk: Notes needs { std.sys.Fs } {
 - **Happened:** `[lower] unsupported ownership: BIR ownership rule UseUninit`.
 - **No small program shows it yet:** the attempts to reduce it all passed.
 - **In blood-bag:** the body is chosen first with `let body = if ..`, and the response is built from it at once.
+
+## A fetched package may not contain `dbg`, and only `check` always says so
+
+```blood
+namespace noisy
+
+pub fn one() -> u64 {
+    dbg("here")
+    1
+}
+```
+
+- **Expected:** either the package is refused by every command, or `dbg` is ignored in it, as in a release build.
+- **Happened:** fetched from Git, `blood check` refuses the project with `dbg_in_external`. `blood build` and `blood run` refuse it
+  too when the project calls `one`, but not when nothing calls it.
+- **In blood-bag:** the generated `disk` function needs `dbg`, so a library that others fetch must keep `"dev"` off. The reference
+  says so.

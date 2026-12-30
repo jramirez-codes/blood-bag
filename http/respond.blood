@@ -105,10 +105,14 @@ priv fn respond_file(
     let gzip = file.gzip && ranges.is_empty() && respond_accepts_gzip(respond_values(req, "accept-encoding"))
     let etag = if gzip { "\"${file.hash}-gzip\"" } else { "\"${file.hash}\"" }
 
-    if http.check_conditions(req.wire(), req.rx.view_of(), .None, .Some(etag.clone())) is .NotModified {
-        let unchanged = http.Response.empty(304)
-        respond_cache_headers(mut unchanged, file, etag, cache_control)
-        return unchanged
+    match http.check_conditions(req.wire(), req.rx.view_of(), .None, .Some(etag.clone())) {
+        .Proceed => {}
+        .NotModified => {
+            let unchanged = http.Response.empty(304)
+            respond_cache_headers(mut unchanged, file, etag, cache_control)
+            return unchanged
+        }
+        .PreconditionFailed => return http.Response.empty(412),
     }
 
     let status: u16 = 200

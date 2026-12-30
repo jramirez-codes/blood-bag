@@ -19,6 +19,9 @@ pub struct Manifest {
     /// The generated files, by their name in the output folder.
     pub files: Vec<Entry>
     pub values: Vec<Value>
+    /// Written before the first change and replaced after the last one, so it is only seen when `gen`
+    /// was stopped halfway. `files` then holds the names of before and after.
+    pub unfinished: bool = false
 }
 
 /// One difference that `check` reports.
@@ -29,7 +32,10 @@ pub enum Change {
     Removed(str)
     Edited(str)
     Missing(str)
+    /// A `.blood` file in the output folder that blood-bag doesn't know.
+    Unknown(str)
     Stale
+    Unfinished
 }
 
 /// Reads a manifest, refusing anything `Manifest.write` would not write.
@@ -46,6 +52,7 @@ pub fn Manifest.write(m: Manifest) -> str {
     for v in m.values { values.push(Entry { name: v.name.clone(), hash: v.text.clone() }) }
     let out = std.bytes.Bytes.new()
     out.push_str("{\n  \"blood_bag\": 1,\n")
+    if m.unfinished { out.push_str("  \"unfinished\": true,\n") }
     manifest_push_object(mut out, "assets", m.assets)
     out.push_str(",\n")
     manifest_push_object(mut out, "files", m.files)
@@ -74,9 +81,9 @@ pub fn Manifest.of(assets: Vec<Asset>, outputs: Vec<Output>, values: Vec<Value>)
 pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u64 needs { std.sys.Fs } fails { Fault } {
     let dir = manifest_folder(root, out)?
     let old = manifest_old(dir, out)?
-    let old_files: Map<str, str> = Map.new()
+    let old_files: Set<str> = Set.new()
     if old is .Some(m) {
-        for e in m.files { old_files.insert(e.name.clone(), e.hash.clone()) }
+        for e in m.files { let _ = old_files.insert(e.name.clone()) }
     }
 
     // Look at everything first.
@@ -93,12 +100,12 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
         if found is .Some(kind) {
             if !(kind is .File) { fail Fault.new("${shown(label)} is in the way: it is not a regular file") }
             let disk = manifest_bytes(path, label)?
-            // Also when the manifest doesn't know it: a `gen` that was stopped halfway leaves such files.
+            // Also when the manifest doesn't know it, as after deleting the manifest.
             if disk == outputs[i].bytes { continue }
-            let .Some(hash) = old_files.get_view(outputs[i].name) else {
-                fail Fault.new("${shown(label)} was not made by blood-bag")
+            if !old_files.contains(outputs[i].name) {
+                fail Fault.new("${shown(label)} is in the way, and ${shown(MANIFEST_NAME)} does not list it: move or delete it")
             }
-            if manifest_hash(disk) != hash && !manifest_has_header(disk) {
+            if !manifest_has_header(disk) {
                 fail Fault.new("${shown(label)} was edited and no longer says that blood-bag made it: move it away")
             }
         }
@@ -126,6 +133,10 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
     try { std.sys.Fs.make_dir_all(dir)? } catch {
         std.sys.IoError { kind, .. } => fail manifest_io(out, kind)
     }
+    if !writes.is_empty() || !removes.is_empty() {
+        let marker = std.bytes.of_str(Manifest.write(manifest_unfinished(old, manifest)))
+        manifest_put(lock_path, lock_label, marker)?
+    }
     let count: u64 = 0
     for i in writes {
         manifest_put(std.path.join(dir, outputs[i].name), manifest_label(out, outputs[i].name), outputs[i].bytes)?
@@ -137,11 +148,30 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
         }
         count += 1
     }
-    if lock_differs {
-        manifest_put(lock_path, lock_label, lock)?
-        count += 1
-    }
+    manifest_put(lock_path, lock_label, lock)?
+    if lock_differs { count += 1 }
     count
+}
+
+/// The manifest that stands while files are being changed: it names every file of before and after, so
+/// that the next `gen` knows all of them as its own.
+priv fn manifest_unfinished(old: Option<Manifest>, new: Manifest) -> Manifest {
+    let assets: Vec<Entry> = []
+    let files: Vec<Entry> = []
+    let values: Vec<Value> = []
+    let named: Set<str> = Set.new()
+    for e in new.files {
+        let _ = named.insert(e.name.clone())
+        files.push(Entry { name: e.name.clone(), hash: e.hash.clone() })
+    }
+    if old is .Some(m) {
+        for e in m.assets { assets.push(Entry { name: e.name.clone(), hash: e.hash.clone() }) }
+        for e in m.files {
+            if !named.contains(e.name) { files.push(Entry { name: e.name.clone(), hash: e.hash.clone() }) }
+        }
+    }
+    for v in new.values { values.push(Value { name: v.name.clone(), text: v.text.clone() }) }
+    Manifest { assets, files, values, unfinished: true }
 }
 
 /// How the folder, as `gen` last left it, differs from what `gen` would make now: `manifest` and
@@ -168,6 +198,8 @@ pub fn compare(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) ->
     let known: Map<str, str> = Map.new()
     for e in old.files {
         known.insert(e.name.clone(), e.hash.clone())
+        // These may be the files of before or after, and that is nobody's edit.
+        if old.unfinished { continue }
         let label = manifest_label(out, e.name)
         let path = std.path.join(dir, e.name)
         match manifest_kind(path, label)? {
@@ -186,11 +218,13 @@ pub fn compare(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) ->
     }
     for entry in entries {
         if entry.name.ends_with(".blood") && !(entry.kind is .Dir) && !known.contains(entry.name) {
-            changes.push(.Added(manifest_label(out, entry.name)))
+            changes.push(.Unknown(manifest_label(out, entry.name)))
         }
     }
 
-    if changes.is_empty() {
+    if old.unfinished {
+        changes.push(.Unfinished)
+    } else if changes.is_empty() {
         let same = outputs.len() == known.len()
         for o in outputs {
             match known.get_view(o.name) {
@@ -200,8 +234,12 @@ pub fn compare(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) ->
         }
         if !same { changes.push(.Stale) }
     }
-    changes.sort_by { a, b => std.text.cmp(manifest_line(a), manifest_line(b)) }
+    manifest_sort(mut changes)
     changes
+}
+
+priv fn manifest_sort(mut changes: Vec<Change>) {
+    changes.sort_by { a, b => std.text.cmp(manifest_line(a), manifest_line(b)) }
 }
 
 /// The line that `check` prints for a change.
@@ -212,7 +250,9 @@ priv fn manifest_line(change: Change) -> str {
         .Removed(name) => "removed  ${shown(name)}",
         .Edited(name) => "edited by hand  ${shown(name)}",
         .Missing(name) => "missing  ${shown(name)}",
+        .Unknown(name) => "unknown  ${shown(name)}: blood-bag did not make it, so move or delete it",
         .Stale => "out of date: the config or blood-bag itself changed",
+        .Unfinished => "unfinished: the last blood-bag gen was stopped halfway",
     }
 }
 
@@ -225,6 +265,7 @@ priv fn manifest_read(text: str) -> Manifest fails { std.json.Bad, Fault } {
     if !whole.at_end() { fail manifest_wrong("there is text after the end") }
 
     let version = false
+    let unfinished = false
     let assets: Option<Vec<Entry>> = .None
     let files: Option<Vec<Entry>> = .None
     let values: Option<Vec<Entry>> = .None
@@ -235,6 +276,10 @@ priv fn manifest_read(text: str) -> Manifest fails { std.json.Bad, Fault } {
             "blood_bag" => {
                 if version || field.value.as_u64()? != 1 { fail manifest_wrong("\"blood_bag\" must be 1, once") }
                 version = true
+            }
+            "unfinished" => {
+                if unfinished || !field.value.as_bool()? { fail manifest_wrong("\"unfinished\" must be true, once") }
+                unfinished = true
             }
             "assets" => {
                 if assets is .Some(_) { fail manifest_wrong("\"assets\" twice") }
@@ -264,7 +309,7 @@ priv fn manifest_read(text: str) -> Manifest fails { std.json.Bad, Fault } {
     }
     let kept: Vec<Value> = []
     for e in value_entries { kept.push(Value { name: e.name.clone(), text: e.hash.clone() }) }
-    Manifest { assets: asset_entries, files: file_entries, values: kept }
+    Manifest { assets: asset_entries, files: file_entries, values: kept, unfinished }
 }
 
 /// The members of an object whose values are all strings.

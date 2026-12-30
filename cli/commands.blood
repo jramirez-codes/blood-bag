@@ -168,22 +168,29 @@ priv fn command_check(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     for v in config.values {
         match texts.get_cloned(v.name) {
             .Some(text) => values.push(Value { name: v.name.clone(), text }),
-            .None => same_names = false,
+            .None => {
+                same_names = false
+                values.push(Value { name: v.name.clone(), text: v.text.clone() })
+            }
         }
     }
 
-    let changes: Vec<Change> = []
-    if same_names {
-        let outputs = render(config, assets, values)?
-        changes = compare(root, config.out, outputs, Manifest.of(assets, outputs, values))?
-    } else {
+    let outputs = render(config, assets, values)?
+    let changes = compare(root, config.out, outputs, Manifest.of(assets, outputs, values))?
+    if !same_names && !changes.contains(.Stale) {
         changes.push(.Stale)
+        manifest_sort(mut changes)
     }
     if changes.is_empty() {
         std.sys.Stdio.write_out("up to date\n")?
         return 0
     }
-    for change in changes { std.sys.Stdio.write_out("${manifest_line(change)}\n")? }
-    std.sys.Stdio.eprintln("run blood-bag gen")
+    // `gen` leaves a file alone that it doesn't know, so it is no help against one.
+    let gen_helps = false
+    for change in changes {
+        if !(change is .Unknown(_)) { gen_helps = true }
+        std.sys.Stdio.write_out("${manifest_line(change)}\n")?
+    }
+    if gen_helps { std.sys.Stdio.eprintln("run blood-bag gen") }
     1
 }

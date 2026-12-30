@@ -222,3 +222,26 @@ test "scan: on the host, links and a name that is not UTF-8" {
         assert got == "blood-bag.json: folder \"w/d\" holds a name that is not UTF-8: \"bad�\""
     }
 }
+
+test "scan: the output folder is left out below a link to its parent" {
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("embedded/w/index.blood", "2")?
+        std.sys.Fs.symlink(".", "w")?
+        assert scan_test_run(".", r#"{"folders": ["w"], "exclude": ["w"]}"#) == "a<w/a=1;"
+    }
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("gen/assets/index.blood", "2")?
+        scan_test_put("gen/other", "3")?
+        std.sys.Fs.symlink("gen", "x")?
+        let got = scan_test_run(".", r#"{"folders": ["."], "out": "gen/assets"}"#)
+        assert got == "a<a=1;gen/other<gen/other=3;x/other<x/other=3;"
+    }
+    provide { std.sys.MemFs } {
+        scan_test_put("a", "1")?
+        scan_test_put("gen/assets/index.blood", "2")?
+        std.sys.Fs.symlink("gen/assets", "w")?
+        assert scan_test_run(".", r#"{"folders": ["w"], "out": "gen/assets"}"#).contains("no file to embed")
+    }
+}

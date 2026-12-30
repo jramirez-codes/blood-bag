@@ -15,9 +15,12 @@ It sits next to your `package.blood`. Only `folders` is required. A key that doe
 | `namespace` | the folder's name | the namespace of the generated code |
 | `out` | `embedded/<namespace>` | where the generated code goes |
 | `compress` | `false` | store a file with gzip when that saves at least a tenth and 512 bytes |
-| `dev` | `false` | generate `disk`, for development mode |
+| `dev` | `false` | generate `disk`, for development mode. Keep it off in a library, see [Limits](#limits) |
 | `max_total_mb` | `64` | refuse to embed more than this in total, up to 4096 |
 | `values` | `{}` | the build details and what they are without a `--define` |
+
+**The namespace** can't start with `std`, `blood`, `compiler`, `bag`, `bag_dev`, `bag_http`, `html`, `http`, `schedule` or `tls`: Blood
+or a package that `bag_http` needs has that name. A folder called `html` gets `html_files`.
 
 **Patterns** match the path inside the program, such as `static/site.css`. `*` is anything but `/`, `?` is one character, and `**`
 is any number of folders. A pattern without `/`, such as `*.map`, matches the file name in every folder.
@@ -28,9 +31,10 @@ is any number of folders. A pattern without `/`, such as `*.map`, matches the fi
 
 - `blood-bag init [FOLDER]` writes `blood-bag.json`. It doesn't replace one.
 - `blood-bag gen [--define NAME=TEXT]...` writes the code. If nothing changed, it writes nothing. It only replaces or removes files
-  it made itself.
+  it made itself. If it is stopped halfway, run it again.
 - `blood-bag check` exits 1 and names each file that was added, changed or removed since `gen`, and each generated file that was
-  edited by hand. Values given with `--define` make no difference.
+  edited by hand. Values given with `--define` make no difference. It also names `.blood` files in the output folder that `gen`
+  didn't make: move or delete those, since `gen` leaves them alone.
 
 The exit code is 0 for done, 1 for differences found by `check`, and 2 for a mistake in the command, the config or the files.
 
@@ -95,6 +99,8 @@ form. A path that isn't embedded is a 404. A file is copied into memory for each
   `embedded/** -text` to `.gitattributes`. `blood-bag check` notices if it happened.
 - **Blood files inside an embedded folder** are loaded as your own code. List the folder in `package.blood`:
   `unloaded: ["assets/*"]`.
+- **A library that others fetch must keep `dev` off.** Blood refuses `dbg` in a fetched package, and `disk` needs it, so
+  `blood check` fails in the project that uses the library.
 - **Compressed files are unpacked at every call.** Keep the result if you need it often.
 - **Two files with one name in different case** both work, but a case-insensitive disk can hold only one of them.
 - **Tested on x86_64 Linux** with Blood 0.0.28, and nowhere else yet.

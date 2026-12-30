@@ -122,7 +122,7 @@ copy them from the [example](examples/site/package.blood) and the `grants` in [w
 
 ## Development mode
 
-Reads the files from disk, so that an edit shows without a rebuild. Set `"dev": true` in `blood-bag.json`, add the package with
+Reads the files from disk, so that an edit shows without a rebuild. A new file shows after `blood-bag gen`. Set `"dev": true` in `blood-bag.json`, add the package with
 `--path disk --name bag_dev --caps Fs`, and give your program a second `main`:
 
 ```blood

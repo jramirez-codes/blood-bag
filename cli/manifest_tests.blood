@@ -25,6 +25,9 @@ test "a manifest survives being written and read" {
     }
     let back = Manifest.parse(Manifest.write(m))?
     assert back == m
+    let half = Manifest { unfinished: true, ..m }
+    assert Manifest.parse(Manifest.write(half))? == half
+    assert manifest_test_message(Manifest.write(half).replace("true", "false")).contains("must be true")
 }
 
 test "a manifest is written sorted, two spaces deep, with a final newline" {

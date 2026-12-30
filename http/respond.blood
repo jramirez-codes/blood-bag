@@ -1,8 +1,235 @@
 namespace bag_http
 
-/// Answers a request with an embedded file.
-pub fn respond(req: http.Request) -> http.Response needs { bag.Files } {
-    let path = std.text.from_utf8_lossy(req.path())
-    let bytes = bag.Files.bytes(path) catch { _ => return http.Response.status(404) }
-    http.Response.bytes(200, bytes)
+/// How files are served.
+///
+/// ```blood
+/// layer Site: http.App needs { bag.Files } {
+///     fn routes(mut b: http.RouterBuilder) {}
+///     fn handle(mut req: http.Request) -> http.Response {
+///         bag_http.respond(req, bag_http.Options { prefix: "/static/", cache_control: "max-age=3600" })
+///     }
+/// }
+/// ```
+pub struct Options {
+    /// The file served for a folder, `""` for none.
+    pub index: str = "index.html"
+    /// The `Cache-Control` header, `""` for none.
+    pub cache_control: str = "no-cache"
+    /// The part of the URL before the embedded path. Starts and ends with `/`.
+    pub prefix: str = "/"
+}
+
+/// Answers a GET or HEAD request with an embedded file: ETags, gzip and single byte ranges.
+/// Only a path that is exactly an embedded one is served; no file system is read for it.
+///
+/// ```blood
+/// layer Site: http.App needs { bag.Files } {
+///     fn routes(mut b: http.RouterBuilder) {}
+///     fn handle(mut req: http.Request) -> http.Response { bag_http.respond(req) }
+/// }
+/// // provide { assets.Embedded, Site } { .. serve with `http` .. }
+/// ```
+pub fn respond(req: http.Request, options: Options = Options {}) -> http.Response needs { bag.Files } {
+    let method = req.head.method
+    let is_head = method is http.Method.Head
+    if !is_head && !(method is http.Method.Get) { return http.Response.wrong_method("GET, HEAD") }
+    let raw = std.text.from_utf8_slice(req.path()) catch { std.Malformed { .. } => return http.Response.status(404) }
+    let key = respond_key(raw, options.prefix) ?? return http.Response.status(404)
+    let asked = key.clone()
+    if asked.is_empty() || asked.ends_with("/") { asked.push(options.index) }
+    try {
+        let file = bag.Files.file(asked)?
+        respond_file(req, file, options.cache_control, is_head)?
+    } catch {
+        bag.Error.NotFound { .. } => respond_missing(req, raw, key, options.index),
+        bag.Error.NotText { .. } | bag.Error.Corrupt { .. } | bag.Error.Unreadable { .. } => http.Response.status(500),
+    }
+}
+
+/// The embedded path that the raw URL path asks for, decoded once.
+priv fn respond_key(raw: str, prefix: str) -> Option<str> {
+    if !raw.starts_with(prefix) { return .None }
+    let key = ""
+    std.url.decode_segment(raw[prefix.len()..], mut key) catch { std.Malformed { .. } => return .None }
+    for i in 0..key.len() {
+        if key.byte(i) == 0 { return .None }
+    }
+    .Some(key)
+}
+
+/// The answer when no file has the path: a redirect if it names a folder with an index.
+priv fn respond_missing(req: http.Request, raw: str, key: str, index: str) -> http.Response needs { bag.Files } {
+    if index.is_empty() || key.is_empty() || key.ends_with("/") { return http.Response.status(404) }
+    try {
+        let _ = bag.Files.file("$key/$index")?
+        http.Response.status(301).with_added_header("Location", respond_location(raw, req.query()))
+    } catch {
+        bag.Error.NotFound { .. } => http.Response.status(404),
+        bag.Error.NotText { .. } | bag.Error.Corrupt { .. } | bag.Error.Unreadable { .. } => http.Response.status(500),
+    }
+}
+
+/// `raw` + `/` and the query, starting with exactly one `/`. Bytes that a browser would drop or
+/// read as `/` are escaped, so the result can't name another host.
+priv fn respond_location(raw: str, query: [u8]) -> str {
+    let target = "$raw/"
+    if !query.is_empty() {
+        target.push("?")
+        target.push(std.text.from_utf8_lossy(query))
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('/')
+    let leading = true
+    for i in 0..target.len() {
+        let c = target.byte(i)
+        if leading && c == '/' { continue }
+        leading = false
+        if c <= ' ' || c == '\\' || c == 127 {
+            out.push_byte('%')
+            out.push_str(std.enc.hex_str([c]))
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? "/"
+}
+
+/// The answer for a file that exists.
+priv fn respond_file(
+    req: http.Request,
+    file: bag.File,
+    cache_control: str,
+    is_head: bool,
+) -> http.Response fails { bag.Error } {
+    let ranges = respond_values(req, "range")
+    let gzip = file.gzip && ranges.is_empty() && respond_accepts_gzip(respond_values(req, "accept-encoding"))
+    let etag = if gzip { "\"${file.hash}-gzip\"" } else { "\"${file.hash}\"" }
+
+    if http.check_conditions(req.wire(), req.rx.view_of(), .None, .Some(etag.clone())) is .NotModified {
+        let unchanged = http.Response.empty(304)
+        respond_cache_headers(mut unchanged, file, etag, cache_control)
+        return unchanged
+    }
+
+    let status: u16 = 200
+    let from: u64 = 0
+    let to: u64 = file.len
+    let if_range = respond_values(req, "if-range")
+    let range_applies = if_range.is_empty() || (if_range.len() == 1 && if_range[0] == etag)
+    if !is_head && ranges.len() == 1 && range_applies {
+        match http.parse_byte_range(ranges[0], file.len) {
+            .Satisfied(r) => {
+                status = 206
+                from = r.start
+                to = r.end
+            }
+            .Unsatisfiable => return http.Response.status(416).with_added_header("Content-Range", "bytes */${file.len}")
+            _ => {}
+        }
+    }
+
+    let body: http.Body = if is_head {
+        .SizedEmpty(if gzip { respond_stored_len(file) } else { file.len })
+    } else if gzip {
+        .Bytes(file.stored())
+    } else if status == 206 {
+        .Bytes(file.range(from, to)?)
+    } else {
+        .Bytes(file.bytes()?)
+    }
+    let res = http.Response { status, content_type: "", headers: "", body }
+    respond_cache_headers(mut res, file, etag, cache_control)
+    respond_header(mut res, "Content-Type", respond_content_type(file))
+    respond_header(mut res, "X-Content-Type-Options", "nosniff")
+    respond_header(mut res, "Accept-Ranges", "bytes")
+    if gzip { respond_header(mut res, "Content-Encoding", "gzip") }
+    if status == 206 { respond_header(mut res, "Content-Range", "bytes $from-${to - 1}/${file.len}") }
+    res
+}
+
+/// The length of the contents as stored, without copying them.
+priv fn respond_stored_len(file: bag.File) -> u64 {
+    let len: u64 = 0
+    file.each_stored { chunk => len += chunk.len() }
+    len
+}
+
+/// Adds a header, unless the value could break out of its line.
+priv fn respond_header(mut res: http.Response, name: str, value: str) {
+    let old = std.mem.replace(mut res, http.Response.empty(500))
+    res = old.with_added_header(name, value)
+}
+
+/// The headers that 200, 206 and 304 share.
+priv fn respond_cache_headers(mut res: http.Response, file: bag.File, etag: str, cache_control: str) {
+    respond_header(mut res, "ETag", etag)
+    if !cache_control.is_empty() { respond_header(mut res, "Cache-Control", cache_control) }
+    if file.gzip { respond_header(mut res, "Vary", "Accept-Encoding") }
+}
+
+priv fn respond_content_type(file: bag.File) -> str {
+    let mime = file.mime.clone()
+    let textual = mime.starts_with("text/") || mime == "application/javascript" || mime == "application/json"
+        || mime == "image/svg+xml"
+    if file.is_text && textual && !mime.contains("charset") { mime.push("; charset=utf-8") }
+    mime
+}
+
+/// The value of every header line called `name`, in order.
+priv fn respond_values(req: http.Request, name: str) -> Vec<str> {
+    let rx = req.rx.view_of()
+    let end = req.head.headers.off.to_u64() + req.head.headers.len.to_u64()
+    let out: Vec<str> = []
+    if end > rx.len() { return out }
+    loop (at: u64 = req.head.headers.off.to_u64()) {
+        if at >= end { break }
+        let rest = std.bytes.Span { off: at.to_u32(), len: (end - at).to_u32() }
+        let found = http.header_in(rx, rest, name) catch { std.NotFound { .. } => break }
+        let from = found.off.to_u64()
+        let to = from + found.len.to_u64()
+        out.push(std.text.from_utf8_lossy(rx[from..to]))
+        continue(http.line_end_of(rx, to, end) + 2)
+    }
+    out
+}
+
+/// Whether the `Accept-Encoding` lines accept gzip. An entry for gzip beats `*`.
+priv fn respond_accepts_gzip(lines: Vec<str>) -> bool {
+    let named = false
+    let named_ok = false
+    let any_ok = false
+    for line in lines {
+        for entry in line.split(",") {
+            let parts = entry.split(";")
+            if parts.is_empty() { continue }
+            let coding = parts[0].trim()
+            let ok = true
+            for i in 1..parts.len() {
+                let param = parts[i].trim()
+                if param.starts_with("q=") || param.starts_with("Q=") { ok = respond_positive(param[2..]) }
+            }
+            if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
+                named = true
+                if ok { named_ok = true }
+            } else if coding == "*" && ok {
+                any_ok = true
+            }
+        }
+    }
+    if named { named_ok } else { any_ok }
+}
+
+/// Whether a `q` value is a number above zero. Anything else refuses.
+priv fn respond_positive(q: str) -> bool {
+    let text = q.trim()
+    let nonzero = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= '1' && c <= '9' {
+            nonzero = true
+        } else if c != '0' && c != '.' {
+            return false
+        }
+    }
+    nonzero
 }

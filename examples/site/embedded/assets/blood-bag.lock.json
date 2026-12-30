@@ -6,6 +6,7 @@
     "site.css": "9313f45ad43d36de54bc0eb88c0ae5278f836353aa095b68391e7db61903b17d"
   },
   "files": {
+    ".gitattributes": "c35937712755e1742e4df29331be6c75e5c301de0d8f4302d59292d607029883",
     "data_0000.blood": "b5cead3c89c6c8f386d34d26b1ca77314e5db05b318dff29689332d4ce82fdb5",
     "dev.blood": "d678fa6c2c2792524941c335d0fbd14fe89c7fa363eb9f312c2cbd4ef266976e",
     "index.blood": "b301e034ad224b61b916b3a4f507eebc72d2f723cac579fbcfec2be4249ebe19",

@@ -1,0 +1,74 @@
+namespace bag
+
+/// The embedded files as a service, for code that should run on the files in the binary and, while
+/// you develop, on the ones on disk. The generated `Embedded` layer needs no capability.
+pub service Files {
+    fn file(path: str) -> File fails { Error };
+    fn files() -> Vec<File> fails { Error };
+}
+
+/// The text of one file.
+pub fn Files.text(path: str) -> str needs { Files } fails { Error } { Files.file(path)?.text()? }
+
+/// The contents of one file.
+pub fn Files.bytes(path: str) -> Vec<u8> needs { Files } fails { Error } { Files.file(path)?.bytes()? }
+
+/// The files below a folder, in order of their path.
+pub fn Files.under(dir: str) -> Vec<File> needs { Files } fails { Error } {
+    let found = Files.files()?
+    found.retain { f => is_under(f.path, dir) }
+    found
+}
+
+/// Development mode was asked for in a release build.
+@derive(Copy, Show)
+pub struct ReleaseBuild {}
+
+/// Which files development mode reads: the embedded paths, and where each came from.
+pub struct Sources {
+    priv root: str
+    priv count: u64
+    priv path: fn(u64) -> str
+    priv source: fn(u64) -> str
+}
+
+/// Called by the generated `disk` function, which finds out whether this is a development build.
+/// `path(i)` is the embedded path of file `i`, in order, and `source(i)` its place below `root`.
+pub fn Sources.new(
+    dev_build: bool,
+    move root: str,
+    count: u64,
+    path: fn(u64) -> str,
+    source: fn(u64) -> str,
+) -> Sources fails { ReleaseBuild } {
+    if !dev_build { fail ReleaseBuild {} }
+    Sources { root, count, path, source }
+}
+
+/// Reads every file from disk when it is asked for, so that an edit shows at once. Only the paths
+/// known when `blood-bag gen` ran can be read, whatever path is asked for.
+pub layer Disk(move from: Sources): Files needs { std.sys.Fs } {
+    fn file(path: str) -> File fails { Error } {
+        for i in 0u64..from.count {
+            let known = from.path
+            if known(i) == path { return read_source(from, i)? }
+        }
+        fail Error.NotFound { path: path.clone() }
+    }
+    fn files() -> Vec<File> fails { Error } {
+        let out: Vec<File> = []
+        for i in 0u64..from.count {
+            out.push(read_source(from, i)?)
+        }
+        out
+    }
+}
+
+priv fn read_source(from: Sources, i: u64) -> File needs { std.sys.Fs } fails { Error } {
+    let path = from.path
+    let source = from.source
+    let bytes = std.sys.Fs.read(std.path.join(from.root, source(i))) catch {
+        _ => fail Error.Unreadable { path: path(i) }
+    }
+    File.from_bytes(path(i), bytes)
+}

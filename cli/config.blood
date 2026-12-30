@@ -1,0 +1,7 @@
+namespace blood_bag
+
+/// Reads `blood-bag.json`.
+pub fn Config.parse(_text: str) -> Config fails { Fault } { fail Fault.new("not written yet") }
+
+/// The text of the config that `blood-bag init FOLDER` writes.
+pub fn Config.starter(_folder: str) -> str fails { Fault } { fail Fault.new("not written yet") }

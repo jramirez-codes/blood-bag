@@ -1,0 +1,7 @@
+namespace blood_bag
+
+/// Everything `gen` writes except the manifest, sorted by name. The same input gives the same bytes.
+/// `values` replaces the texts in `config.values`, and has the same names in the same order.
+pub fn render(_config: Config, _assets: Vec<Asset>, _values: Vec<Value>) -> Vec<Output> fails { Fault } {
+    fail Fault.new("not written yet")
+}

@@ -1,0 +1,8 @@
+namespace bag_http
+
+/// Answers a request with an embedded file.
+pub fn respond(req: http.Request) -> http.Response needs { bag.Files } {
+    let path = std.text.from_utf8_lossy(req.path())
+    let bytes = bag.Files.bytes(path) catch { _ => return http.Response.status(404) }
+    http.Response.bytes(200, bytes)
+}

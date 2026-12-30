@@ -1,0 +1,159 @@
+namespace bag
+
+/// The largest array constant Blood accepts, so the largest chunk that generated code holds.
+pub const MAX_CHUNK: u64 = 1_048_576
+
+/// Why a file could not be given. No call in this package traps on a path or on contents.
+@derive(Show, Eq)
+pub enum Error {
+    /// No file has this path. Paths are relative, use `/`, and must match exactly.
+    NotFound { path: str }
+    /// The file has bytes that are not text: read it with `bytes`.
+    NotText { path: str }
+    /// The compressed contents don't unpack to what was embedded: run `blood-bag gen` again.
+    Corrupt { path: str }
+    /// Development mode only: the file could not be read from disk.
+    Unreadable { path: str }
+}
+
+/// Where the contents of a file are.
+pub enum Body {
+    /// Text held as one constant. Handing it out copies nothing.
+    Text(str)
+    /// `count` constants of at most `MAX_CHUNK` bytes each. `visit(i, sink)` lends chunk `i` to `sink`.
+    Chunks { count: u64, visit: fn(u64, [u8] -> ()) -> () }
+    /// Bytes read from disk in development mode.
+    Owned(Vec<u8>)
+}
+
+/// One embedded file. Generated code builds these; get one from the functions `blood-bag gen` wrote.
+pub struct File {
+    /// The path below the embedded folder, with `/` between its parts.
+    pub path: str
+    /// The length in bytes, before any compression.
+    pub len: u64
+    /// The MIME type, without a charset.
+    pub mime: str
+    /// The BLAKE3 hash of the contents, as 64 lowercase hex digits.
+    pub hash: str
+    /// Whether the contents are UTF-8 with no NUL byte.
+    pub is_text: bool
+    /// Whether `body` holds the contents compressed with gzip.
+    pub gzip: bool = false
+    /// The contents as stored. Use `text`, `bytes` or `each_chunk`, which unpack them.
+    pub body: Body
+}
+
+/// Whether `bytes` count as text: UTF-8 with no NUL byte.
+pub fn is_text(bytes: [u8]) -> bool {
+    bytes.is_valid_utf8() && bytes.find_byte(0, bytes.len(), 0) == bytes.len()
+}
+
+/// The MIME type for a path, by its extension, with a fallback that depends on the contents.
+pub fn mime_of(path: str, text: bool) -> str {
+    match std.mime.from_path(path) {
+        .Some(mime) => mime
+        .None => if text { "text/plain" } else { "application/octet-stream" }
+    }
+}
+
+/// A file made from bytes in memory, described the way `blood-bag gen` describes the ones it embeds.
+pub fn File.from_bytes(move path: str, move bytes: Vec<u8>) -> File {
+    let text = is_text(bytes)
+    File {
+        mime: mime_of(path, text)
+        path: path
+        len: bytes.len()
+        hash: std.enc.hex_str(std.hash.blake3(bytes)[..])
+        is_text: text
+        body: .Owned(bytes)
+    }
+}
+
+/// Lends the contents as they are stored, a chunk at a time, without copying. For a file with
+/// `gzip` set these are the compressed bytes.
+pub fn File.each_stored(f: File, sink: [u8] -> ()) {
+    match f.body {
+        .Text(text) => sink(text)
+        .Owned(bytes) => sink(bytes)
+        .Chunks { count, visit } => {
+            for i in 0u64..count {
+                visit(i, sink)
+            }
+        }
+    }
+}
+
+/// The contents as they are stored, copied into one `Vec`.
+pub fn File.stored(f: File) -> Vec<u8> {
+    let out: Vec<u8> = []
+    f.each_stored { chunk => out.push_bytes(chunk) }
+    out
+}
+
+/// The contents, copied into one `Vec`, unpacked if they were compressed.
+pub fn File.bytes(f: File) -> Vec<u8> fails { Error } {
+    let stored = f.stored()
+    if !f.gzip { return stored }
+    let out = std.compress.gzip.decompress(stored, f.len) catch { _ => fail Error.Corrupt { path: f.path.clone() } }
+    if out.len() != f.len { fail Error.Corrupt { path: f.path.clone() } }
+    out
+}
+
+/// The contents as text. Copies nothing when the text is stored plain in one constant.
+pub fn File.text(f: File) -> str fails { Error } {
+    if !f.is_text { fail Error.NotText { path: f.path.clone() } }
+    if !f.gzip && f.body is .Text(text) { return text.clone() }
+    std.text.from_utf8(f.bytes()?) catch { _ => fail Error.Corrupt { path: f.path.clone() } }
+}
+
+/// Lends the contents a chunk at a time, unpacked if they were compressed. A file stored plain is
+/// lent from the binary itself, with no copy.
+pub fn File.each_chunk(f: File, sink: [u8] -> ()) fails { Error } {
+    if !f.gzip {
+        f.each_stored(sink)
+        return
+    }
+    let bytes = f.bytes()?
+    sink(bytes)
+}
+
+/// The bytes from `from` up to `to`, both cut to the length of the file.
+pub fn File.range(f: File, from: u64, to: u64) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    f.each_chunk { chunk =>
+        let lo = std.num.clamp(from, at, at + chunk.len()) - at
+        let hi = std.num.clamp(to, at, at + chunk.len()) - at
+        if lo < hi { out.push_bytes(chunk[lo..hi]) }
+        at += chunk.len()
+    }?
+    out
+}
+
+/// Finds a path among `count` files that `at` gives in order of their path's bytes.
+pub fn find(path: str, count: u64, at: fn(u64) -> File) -> File fails { Error } {
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let f = at(mid)
+        match std.bytes.cmp(f.path, path) {
+            .Less => { lo = mid + 1 }
+            .Greater => { hi = mid }
+            .Equal => { return f }
+        }
+    }
+    fail Error.NotFound { path: path.clone() }
+}
+
+/// All of the `count` files that `at` gives, in order.
+pub fn all(count: u64, at: fn(u64) -> File) -> Vec<File> {
+    [at(i) for i in 0u64..count]
+}
+
+/// Whether `path` is below the folder `dir`. `""` holds everything; a `/` at the end is optional.
+pub fn is_under(path: str, dir: str) -> bool {
+    if dir.is_empty() || dir.ends_with("/") { return path.starts_with(dir) }
+    path.len() > dir.len() && path.starts_with(dir) && path.byte(dir.len()) == '/'
+}

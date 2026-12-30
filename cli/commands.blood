@@ -1,0 +1,8 @@
+namespace blood_bag
+
+/// Runs one command line in the folder `root` and gives the exit code: 0 for done, 1 when `check`
+/// found differences, 2 for a mistake in the command, the config or the files.
+pub fn run(_root: str, _args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("not written yet")
+    2
+}

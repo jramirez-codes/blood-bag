@@ -1,0 +1,93 @@
+namespace blood_bag
+
+pub const VERSION: str = "0.1.0"
+
+/// The config file, in the folder where `blood-bag` runs.
+pub const CONFIG_NAME: str = "blood-bag.json"
+
+/// The manifest `gen` writes into the output folder. It names every file that `gen` made there.
+pub const MANIFEST_NAME: str = "blood-bag.lock.json"
+
+/// The generated file for build values, the one file `check` compares without the values themselves.
+pub const VALUES_NAME: str = "values.blood"
+
+/// Something the user has to fix. `message` is one line, ready to print, and says what to do.
+@derive(Show, Eq)
+pub struct Fault {
+    pub message: str
+}
+
+pub fn Fault.new(move message: str) -> Fault { Fault { message } }
+
+/// A folder to embed: `path` is relative to the config file, and its files get paths that start
+/// with `at` (`""` for none, else `"static/"`, with the slash).
+@derive(Eq)
+pub struct Folder {
+    pub path: str
+    pub at: str = ""
+}
+
+/// A name and its text, for the constants that `--define` sets.
+@derive(Eq)
+pub struct Value {
+    pub name: str
+    pub text: str
+}
+
+/// `blood-bag.json`, checked, with its defaults filled in.
+pub struct Config {
+    pub folders: Vec<Folder>
+    /// Patterns on the embedded path. A file is embedded if it matches one of `include` ...
+    pub include: Vec<str>
+    /// ... and none of `exclude`.
+    pub exclude: Vec<str>
+    /// Whether files and folders whose name starts with a dot are embedded too.
+    pub hidden: bool = false
+    /// The namespace of the generated code, such as `assets` or `app.assets`.
+    pub ns: str
+    /// The output folder, relative to the config file.
+    pub out: str
+    pub compress: bool = false
+    /// Whether to generate `disk`, for development mode.
+    pub dev: bool = false
+    /// The most bytes that all files may have together.
+    pub max_total: u64
+    /// Build values and what they are without a `--define`, sorted by name.
+    pub values: Vec<Value>
+}
+
+/// A file found on disk that is to be embedded.
+pub struct Asset {
+    /// The path in the generated code, such as `static/css/site.css`.
+    pub path: str
+    /// The path relative to the config file, such as `assets/css/site.css`.
+    pub source: str
+    pub bytes: Vec<u8>
+}
+
+/// A generated file: `name` is its name in the output folder, which has no folders of its own.
+pub struct Output {
+    pub name: str
+    pub bytes: Vec<u8>
+}
+
+/// A name or a path for the terminal: quoted, with control characters and everything outside
+/// printable ASCII and letters of other scripts escaped, so that a file name can't move the cursor or forge a line.
+pub fn shown(name: str) -> str {
+    let out = "\""
+    for c in name.chars() {
+        let code: u32 = c
+        let forged = code < 0x20 || (code >= 0x7f && code < 0xa0) || code == 0x061c || (code >= 0x200b && code <= 0x200f)
+            || (code >= 0x2028 && code <= 0x202e) || (code >= 0x2060 && code <= 0x206f) || code == 0xfeff || code >= 0xe0000
+        if forged {
+            out.push("\\u{")
+            std.text.push_u64(mut out, code.to_u64())
+            out.push("}")
+        } else {
+            if code == 0x22 || code == 0x5c { out.push("\\") }
+            out.push_char(c)
+        }
+    }
+    out.push("\"")
+    out
+}

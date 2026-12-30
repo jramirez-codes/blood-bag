@@ -1,0 +1,7 @@
+namespace blood_bag
+
+/// Finds and reads the files that `config` embeds, sorted by the bytes of their embedded path.
+/// `root` is the folder that holds the config.
+pub fn scan(_root: str, _config: Config) -> Vec<Asset> needs { std.sys.Fs } fails { Fault } {
+    fail Fault.new("not written yet")
+}

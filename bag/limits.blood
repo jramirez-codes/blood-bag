@@ -1,7 +1,0 @@
-namespace bag
-
-/// The most bytes that Blood 0.0.28 takes in one byte array constant.
-pub const MAX_CHUNK: u64 = 1048576
-
-/// How many byte array constants a file of `len` bytes needs.
-pub fn chunk_count(len: u64) -> u64 { len / MAX_CHUNK + (if len % MAX_CHUNK == 0 { 0 } else { 1 }) }

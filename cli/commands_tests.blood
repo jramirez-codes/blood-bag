@@ -266,7 +266,7 @@ test "help, version and what is unknown" {
         assert status == 2 && out == ""
         assert err.contains("usage:")
 
-        let unknown: Vec<Vec<str>> = [["build"], ["--verbose"], ["--version", "x"], ["check", "--fast"], ["gen", "x"], ["gen", "--force"], ["init", "-x"], ["init", "a", "b"]]
+        let unknown: Vec<Vec<str>> = [["build"], ["--verbose"], ["--version", "x"], ["check", "--fast"], ["gen", "x"], ["gen", "--force"], ["init", "-x"], ["init", "a", "b"], ["list", "x"], ["list", "--fast"]]
         for args in unknown {
             let (status, out, err) = command_test_run(args)?
             assert status == 2 && out == ""
@@ -294,7 +294,7 @@ test "a bad --define" {
 test "gen and check without a config, and init over one" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.make_dir_all("/p")?
-        for command in ["gen", "check"] {
+        for command in ["gen", "check", "list"] {
             let (status, _, err) = command_test_run([command.clone()])?
             assert status == 2
             assert err == "blood-bag: there is no \"blood-bag.json\" here: run blood-bag init\n"
@@ -860,5 +860,96 @@ test "a gen stopped before or after it wrote .gitattributes is finished by the n
         command_test_put(Output { name: ATTRIBUTES_NAME.clone(), bytes: other })?
         command_test_gen_mends(unfinished)?
         assert command_test_read(".gitattributes")? == ours
+    }
+}
+
+/// The names in the folder `path`, sorted.
+priv fn command_test_names(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(path)? { names.push(entry.name.clone()) }
+    names.sort()
+    names
+}
+
+test "list shows each file, and its size in the program" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_PLAIN, "hello\n", "")?
+        let b: Vec<u8> = [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        let c: Vec<u8> = [1, 0, 2, 3, 4, 5, 6, 7]
+        std.sys.Fs.write("/p/assets/b.bin", b)?
+        std.sys.Fs.write("/p/assets/c.bin", c)?
+        std.sys.write_text("/p/assets/empty", "")?
+        let expected = "\"a.txt\"   6   6\n\"b.bin\"  14  16\n\"c.bin\"   8  10\n\"empty\"   0   0\n4 files, 28 bytes, 32 bytes stored\n"
+        assert command_test_run(["list"])? == (0, expected, "")
+    }
+}
+
+test "list says what is compressed" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let page = ""
+        for _ in 0..1000 { page.push("<p>hi</p>\n") }
+        command_test_project(r#"{"folders": ["assets"], "compress": true}"#, "hello\n", "")?
+        std.sys.write_text("/p/assets/page.html", page)?
+
+        let packed = std.bytes.Bytes.new()
+        literal_pack(mut packed, std.compress.gzip.compress(std.bytes.of_str(page)))
+        let small = packed.len()
+        let total = 6 + small
+        let width = "$total".len()
+        let a_stored = ""
+        std.text.push_pad_start(mut a_stored, "6", width, std.text.Char(' '))
+        let page_stored = ""
+        std.text.push_pad_start(mut page_stored, "$small", width, std.text.Char(' '))
+        let expected = "\"a.txt\"          6  $a_stored\n\"page.html\"  10000  $page_stored  compressed\n2 files, 10006 bytes, $total bytes stored\n"
+        assert command_test_run(["list"])? == (0, expected, "")
+
+        std.sys.write_text("/p/blood-bag.json", COMMAND_TEST_PLAIN)?
+        let plain = "\"a.txt\"          6      6\n\"page.html\"  10000  10000\n2 files, 10006 bytes, 10006 bytes stored\n"
+        assert command_test_run(["list"])? == (0, plain, "")
+    }
+}
+
+test "list can't be fooled by a file name, and lines up" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_PLAIN, "a", "")?
+        std.sys.write_text("/p/assets/x\n9 files, 0 bytes", "x")?
+        std.sys.write_text("/p/assets/日本.txt", "n")?
+        let expected = "\"a.txt\"                   1  1\n\"x\\u{a}9 files, 0 bytes\"  1  1\n\"日本.txt\"                1  1\n3 files, 3 bytes, 3 bytes stored\n"
+        assert command_test_run(["list"])? == (0, expected, "")
+    }
+}
+
+test "list needs only the config and the files, and writes nothing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_PLAIN, "a", "")?
+        let before = command_test_names("/p")?
+        assert command_test_run(["list"])? == (0, "\"a.txt\"  1  1\n1 file, 1 bytes, 1 bytes stored\n", "")
+        assert command_test_names("/p")? == before
+        assert !std.sys.Fs.exists("/p/embedded")?
+
+        let (generated, _, _) = command_test_run(["gen"])?
+        assert generated == 0
+        let lock = std.sys.Fs.read_text("/p/embedded/assets/blood-bag.lock.json")?
+        let names = command_test_names("/p/embedded/assets")?
+        std.sys.write_text("/p/assets/b.txt", "bb")?
+        assert command_test_run(["list"])? == (0, "\"a.txt\"  1  1\n\"b.txt\"  2  2\n2 files, 3 bytes, 3 bytes stored\n", "")
+        assert std.sys.Fs.read_text("/p/embedded/assets/blood-bag.lock.json")? == lock
+        assert command_test_names("/p/embedded/assets")? == names
+    }
+}
+
+test "list with a bad config" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/p/assets")?
+        let configs: Vec<str> = [r#"{"folders": ["assets"], "nope": 1}"#, "{", r#"{"folders": ["assets"]}"#]
+        for i in 0..configs.len() {
+            // The last config is good, and its folder has no file.
+            std.sys.write_text("/p/blood-bag.json", configs[i])?
+            if i < 2 { std.sys.write_text("/p/assets/a.txt", "a")? } else { std.sys.Fs.remove("/p/assets/a.txt")? }
+            let (status, out, err) = command_test_run(["list"])?
+            assert status == 2 && out == ""
+            assert err.starts_with("blood-bag: ")
+            assert err.lines().len() == 1
+        }
     }
 }

@@ -103,6 +103,6 @@ form. A path that isn't embedded is a 404. A file is copied into memory for each
   `blood check` fails in the project that uses the library.
 - **Compressed files are unpacked at every call.** Keep the result if you need it often.
 - **Two files with one name in different case** both work, but a case-insensitive disk can hold only one of them.
-- **Tested on x86_64 Linux** with Blood 0.0.28, and nowhere else yet.
+- **Tested on Linux (x86_64 and ARM) and macOS 15 (Apple silicon)** with Blood 0.0.28, and nowhere else yet.
 
 What we ran into in Blood itself is in [blood-findings.md](blood-findings.md).

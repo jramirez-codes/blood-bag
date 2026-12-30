@@ -13,7 +13,8 @@
 texts. You ship one binary, and nothing can go missing next to it.
 
 > [!WARNING]
-> **Early development.** Version 0.1 is new, and Blood itself is pre-alpha: both will change. Tested on x86_64 Linux only.
+> **Early development.** Version 0.1 is new, and Blood itself is pre-alpha: both will change. Tested on Linux (x86_64 and ARM) and
+> macOS 15 (Apple silicon).
 
 ## How it works
 

@@ -71,8 +71,8 @@ pub struct Output {
     pub bytes: Vec<u8>
 }
 
-/// A name or a path for the terminal: quoted, with control characters and everything outside
-/// printable ASCII and letters of other scripts escaped, so that a file name can't move the cursor or forge a line.
+/// A name or a path for the terminal: quoted, with control characters and invisible ones escaped,
+/// so that a file name can't move the cursor or forge a line.
 pub fn shown(name: str) -> str {
     let out = "\""
     for c in name.chars() {
@@ -81,7 +81,7 @@ pub fn shown(name: str) -> str {
             || (code >= 0x2028 && code <= 0x202e) || (code >= 0x2060 && code <= 0x206f) || code == 0xfeff || code >= 0xe0000
         if forged {
             out.push("\\u{")
-            std.text.push_u64(mut out, code.to_u64())
+            std.text.push_hex_u64(mut out, code.to_u64(), 1)
             out.push("}")
         } else {
             if code == 0x22 || code == 0x5c { out.push("\\") }

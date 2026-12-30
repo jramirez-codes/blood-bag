@@ -1,0 +1,9 @@
+namespace blood_bag
+
+test "a name is shown quoted, with nothing that could change the terminal" {
+    assert shown("a b.txt") == "\"a b.txt\""
+    assert shown("\"\\") == "\"\\\"\\\\\""
+    assert shown("a\nb\u{1b}[2J") == "\"a\\u{a}b\\u{1b}[2J\""
+    assert shown("\u{202e}gpj") == "\"\\u{202e}gpj\""
+    assert shown("\u{65e5}\u{e9}") == "\"\u{65e5}\u{e9}\""
+}

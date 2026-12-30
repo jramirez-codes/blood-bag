@@ -92,11 +92,12 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
         let found = manifest_kind(path, label)?
         if found is .Some(kind) {
             if !(kind is .File) { fail Fault.new("${shown(label)} is in the way: it is not a regular file") }
+            let disk = manifest_bytes(path, label)?
+            // Also when the manifest doesn't know it: a `gen` that was stopped halfway leaves such files.
+            if disk == outputs[i].bytes { continue }
             let .Some(hash) = old_files.get_view(outputs[i].name) else {
                 fail Fault.new("${shown(label)} was not made by blood-bag")
             }
-            let disk = manifest_bytes(path, label)?
-            if disk == outputs[i].bytes { continue }
             if manifest_hash(disk) != hash && !manifest_has_header(disk) {
                 fail Fault.new("${shown(label)} was edited and no longer says that blood-bag made it: move it away")
             }

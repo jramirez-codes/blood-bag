@@ -28,6 +28,8 @@ A Blood library, and the command that generates code for it, which embed files i
 - A fetched package can only declare namespaces that start with its own name. As a workspace member it can declare any.
 - Cloning a `str` constant copies nothing, and `http` sends `Body.Text` like `Body.Bytes`, with one copy into its send buffer. A 4 MB
   text through `respond`: 472 bytes of heap and 1.2 us as `.Text`, 4,000,480 bytes and 0.1 ms as `.Bytes`.
+- `std.compress.gzip.decompress` reads joined gzip members. A member of random bytes is a little longer than its input, so a chunk of a
+  compressed file can pass 1 MiB: fine for a `str` constant.
 - Limits and bugs, with the programs that show them: `docs/blood-findings.md`.
 Measure again before relying on anything else, and write what you find here.
 

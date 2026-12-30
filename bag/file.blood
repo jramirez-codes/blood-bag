@@ -1,6 +1,6 @@
 namespace bag
 
-/// The most bytes that a chunk of an embedded file holds.
+/// The most bytes of an embedded file that one chunk holds, before any compression.
 pub const MAX_CHUNK: u64 = 1_048_576
 
 /// Why a file could not be given. No call in this package traps on a path or on contents.

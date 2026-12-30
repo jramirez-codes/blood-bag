@@ -99,7 +99,10 @@ devtools/            a program of your own, with embedded/
 - `devtools` depends on `bag_dev`, on `bag` if it names it, and on the library. The library depends on `bag` only.
 - The folder has a `blood-bag.lock.json` of its own. Commit both folders. `gen` and `check` cover both.
 - The namespace has to start with the name of the library's package, here `mylib`: Blood refuses anything else in a fetched package.
-- It must not overlap `out` or an embedded folder. If you rename it, delete the old one yourself.
+- The folder is for generated code only, so name `devtools/embedded` and not `devtools`: `check` fails on every other `.blood` file in it.
+  It must not overlap `out` or an embedded folder.
+- If you rename the folder, or set `dev` to `true` or `false` again, delete the old one yourself. `gen` leaves it there, and `check`
+  doesn't look at it any more.
 
 ## The service `bag.Files`
 

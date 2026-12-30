@@ -167,6 +167,14 @@ One run of `dev/measure` on an AMD Ryzen 9 6900HX, x86_64 Linux, Blood 0.0.28 in
 and half are text that packs well. "Build" is a release build with an empty cache. "Memory" is the most the
 compiler used for it. Binary files take a seventh more room than on disk, since they are stored as text. "Start" runs a program that reads one small file.
 
+| Read of a 20 MB file | Time |
+|---|---|
+| 10 bytes of it | 0.54 ms |
+| all of it | 12.55 ms |
+| all of it, compressed | 8.30 ms |
+
+A small range of a plain file unpacks only the 1 MiB pieces it touches. A compressed file is unpacked whole at every read.
+
 ## When not to use it
 
 - **Files that change after you ship**, such as uploads or user settings. Read those from disk.
@@ -177,7 +185,7 @@ compiler used for it. Binary files take a seventh more room than on disk, since 
 ## Develop
 
 You need Docker. `dev/blood test` runs the tests with the pinned compiler. `dev/roundtrip` embeds awkward files and compares every
-byte, and `dev/readme` runs the steps above.
+byte, and `dev/readme` runs the steps above. `dev/measure reads` times reads of a big file, and fails if a small range is slow.
 
 ## License
 

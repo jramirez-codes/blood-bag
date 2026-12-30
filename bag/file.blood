@@ -20,7 +20,8 @@ pub enum Error {
 pub enum Body {
     /// Text held as one constant. Handing it out copies nothing.
     Text(str)
-    /// `count` chunks of at most `MAX_CHUNK` bytes each. `visit(i, sink)` lends chunk `i` to `sink`.
+    /// `count` chunks of exactly `MAX_CHUNK` bytes each, but for the last, which can be shorter.
+    /// `File.range` relies on it. `visit(i, sink)` lends chunk `i` to `sink`.
     Chunks { count: u64, visit: fn(u64, [u8] -> ()) -> () }
     /// Bytes read from disk in development mode.
     Owned(Vec<u8>)
@@ -146,9 +147,30 @@ pub fn File.each_chunk(f: File, sink: [u8] -> ()) fails { Error } {
     sink(bytes)
 }
 
-/// The bytes from `from` up to `to`, both cut to the length of the file.
+/// Calls `visit(i, lo, hi)` for each of `count` chunks that holds some of the bytes from `from` up to
+/// `to`: those are `lo..hi` of chunk `i`, where `hi` can be past the end of the last chunk.
+priv fn each_touched(count: u64, from: u64, to: u64, visit: (u64, u64, u64) -> ()) {
+    if from >= to { return }
+    let end = std.num.min((to - 1) / MAX_CHUNK + 1, count)
+    for i in from / MAX_CHUNK..end {
+        let at = i * MAX_CHUNK
+        visit(i, std.num.max(from, at) - at, std.num.min(to - at, MAX_CHUNK))
+    }
+}
+
+/// The bytes from `from` up to `to`, both cut to the length of the file. Of a file in chunks that isn't
+/// compressed, only the chunks that hold some of these bytes are visited.
 pub fn File.range(f: File, from: u64, to: u64) -> Vec<u8> fails { Error } {
     let out: Vec<u8> = []
+    if !f.gzip && f.body is .Chunks { count, visit } {
+        each_touched(count, from, to) { i, lo, hi =>
+            visit(i) { chunk =>
+                let end = std.num.min(hi, chunk.len())
+                if lo < end { out.push_bytes(chunk[lo..end]) }
+            }
+        }
+        return out
+    }
     let at: u64 = 0
     f.each_chunk { chunk =>
         let lo = std.num.clamp(from, at, at + chunk.len()) - at

@@ -66,7 +66,7 @@ A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text` and `
 |---|---|
 | `f.text()`, `f.bytes()` | as above |
 | `f.each_chunk { chunk => .. }` | the contents, a binary file at most 1 MiB at a time. A compressed file comes unpacked, in one piece |
-| `f.range(from, to)` | a part of the contents |
+| `f.range(from, to)` | a part of the contents. Of a file that isn't compressed, only the 1 MiB pieces it touches are read. A compressed file is unpacked whole |
 | `f.stored()` | the contents as they are stored, which for a file with `gzip` is gzip |
 
 Text means valid UTF-8 without a NUL byte.

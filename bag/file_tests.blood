@@ -2,31 +2,96 @@ namespace bag
 
 const FILE_HELLO: str = "hello world\n"
 
-const FILE_C0: [u8; 6] = b"hello "
-const FILE_C1: [u8; 1] = b"w"
-const FILE_C2: [u8; 5] = b"orld\n"
-
 priv fn file_visit(chunk: u64, sink: [u8] -> ()) {
-    match chunk {
-        0 => sink(FILE_C0[..])
-        1 => sink(FILE_C1[..])
-        2 => sink(FILE_C2[..])
-        _ => {}
-    }
+    if chunk == 0 { sink(FILE_HELLO) }
 }
 
 priv fn file_visit_none(chunk: u64, sink: [u8] -> ()) {}
 
-/// The gzip of `FILE_HELLO`, lent in three chunks, the first of one byte.
+/// Text of over one chunk.
+priv fn file_long() -> str { std.text.repeat("0123456789abcdef\n", 65_000) }
+
+/// `file_long` in gzip that doesn't compress, so that it takes two chunks.
+priv fn file_long_packed() -> Vec<u8> {
+    std.compress.gzip.compress_level(std.bytes.of_str(file_long()), 0)
+}
+
 priv fn file_visit_packed(chunk: u64, sink: [u8] -> ()) {
-    let packed = file_pack(FILE_HELLO)
+    let packed = file_long_packed()
     let n = packed.len()
     match chunk {
-        0 => sink(packed.view_of()[0..1])
-        1 => sink(packed.view_of()[1..8])
-        2 => sink(packed.view_of()[8..n])
+        0 => sink(packed.view_of()[0..MAX_CHUNK])
+        1 => sink(packed.view_of()[MAX_CHUNK..n])
         _ => {}
     }
+}
+
+/// The length of the big file: two whole chunks and five bytes.
+const FILE_BIG: u64 = 2_097_157
+
+/// Chunk `i` of the big file: a letter of its own, with bytes at both ends that are found nowhere else.
+priv fn file_big_chunk(i: u64, sink: [u8] -> ()) {
+    match i {
+        0 => {
+            let bytes: Vec<u8> = Vec.filled(MAX_CHUNK, 'a')
+            bytes[0] = '0'
+            bytes[1] = '1'
+            bytes[MAX_CHUNK - 2] = '2'
+            bytes[MAX_CHUNK - 1] = '3'
+            sink(bytes)
+        }
+        1 => {
+            let bytes: Vec<u8> = Vec.filled(MAX_CHUNK, 'b')
+            bytes[0] = '4'
+            bytes[1] = '5'
+            bytes[MAX_CHUNK - 2] = '6'
+            bytes[MAX_CHUNK - 1] = '7'
+            sink(bytes)
+        }
+        2 => {
+            let bytes: Vec<u8> = ['8', '9', 'X', 'Y', 'Z']
+            sink(bytes)
+        }
+        _ => {}
+    }
+}
+
+/// The whole of the big file, built apart from `file_big_chunk`.
+priv fn file_big_want() -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(FILE_BIG, 'a')
+    for i in MAX_CHUNK..2 * MAX_CHUNK { out[i] = 'b' }
+    out[0] = '0'
+    out[1] = '1'
+    out[MAX_CHUNK - 2] = '2'
+    out[MAX_CHUNK - 1] = '3'
+    out[MAX_CHUNK] = '4'
+    out[MAX_CHUNK + 1] = '5'
+    out[2 * MAX_CHUNK - 2] = '6'
+    out[2 * MAX_CHUNK - 1] = '7'
+    out[2 * MAX_CHUNK] = '8'
+    out[2 * MAX_CHUNK + 1] = '9'
+    out[2 * MAX_CHUNK + 2] = 'X'
+    out[2 * MAX_CHUNK + 3] = 'Y'
+    out[2 * MAX_CHUNK + 4] = 'Z'
+    out
+}
+
+priv fn file_big() -> File { file_make(FILE_BIG, false, .Chunks { count: 3, visit: file_big_chunk }) }
+
+/// Fails the test if any chunk but the second is visited.
+priv fn file_visit_second(chunk: u64, sink: [u8] -> ()) {
+    assert chunk == 1
+    file_big_chunk(chunk, sink)
+}
+
+/// Fails the test if any chunk is visited.
+priv fn file_visit_never(chunk: u64, sink: [u8] -> ()) { assert false }
+
+/// The chunks that `each_touched` visits.
+priv fn file_touched(count: u64, from: u64, to: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    each_touched(count, from, to) { i, _, _ => out.push(i) }
+    out
 }
 
 priv fn file_pack(text: str) -> Vec<u8> { std.compress.gzip.compress(std.bytes.of_str(text)) }
@@ -40,7 +105,7 @@ priv fn file_make(len: u64, gzip: bool, move body: Body) -> File {
 priv fn file_plain(kind: u64) -> File {
     let body: Body = match kind {
         0 => .Text(FILE_HELLO.clone())
-        1 => .Chunks { count: 3, visit: file_visit }
+        1 => .Chunks { count: 1, visit: file_visit }
         _ => .Owned(std.bytes.of_str(FILE_HELLO))
     }
     file_make(12, false, body)
@@ -84,18 +149,32 @@ test "an empty file of every body gives nothing" {
 
 test "a chunked file is lent a chunk at a time" {
     let sizes: Vec<u64> = []
-    file_plain(1).each_chunk { chunk => sizes.push(chunk.len()) }?
-    let want: Vec<u64> = [6, 1, 5]
+    file_big().each_chunk { chunk => sizes.push(chunk.len()) }?
+    let want: Vec<u64> = [MAX_CHUNK, MAX_CHUNK, 5]
     assert sizes == want
+}
+
+test "a big file in three chunks gives its contents" {
+    let want = file_big_want()
+    let text = std.text.from_utf8_slice(want.view_of())?
+    file_check_contents(file_big(), text, want)?
 }
 
 test "a gzip file gives the unpacked contents and stores the packed ones" {
     let packed = file_pack(FILE_HELLO)
     let owned = file_make(12, true, .Owned(packed.clone()))
     file_check_contents(owned, FILE_HELLO, packed)?
-    let chunked = file_make(12, true, .Chunks { count: 3, visit: file_visit_packed })
-    file_check_contents(chunked, FILE_HELLO, packed)?
-    assert chunked.range(4, 8)? == std.bytes.of_str("o wo")
+}
+
+test "a gzip file in several chunks gives the unpacked contents and stores the packed ones" {
+    let text = file_long()
+    let packed = file_long_packed()
+    assert packed.len() > MAX_CHUNK
+    assert packed.len() <= 2 * MAX_CHUNK
+    let f = file_make(text.len(), true, .Chunks { count: 2, visit: file_visit_packed })
+    file_check_contents(f, text, packed)?
+    let bytes = std.bytes.of_str(text)
+    assert f.range(MAX_CHUNK - 3, MAX_CHUNK + 4)? == bytes.view_of()[MAX_CHUNK - 3..MAX_CHUNK + 4].to_vec()
 }
 
 test "an empty gzip file of every body that can hold gzip gives nothing" {
@@ -158,6 +237,67 @@ test "a range cuts across chunk borders and to the length of the file" {
     for kind in 0u64..3 {
         assert file_empty(kind).range(0, std.u64.MAX)?.is_empty()
     }
+}
+
+test "a range of a big file is that slice of its contents" {
+    let f = file_big()
+    let whole = file_big_want()
+    let m = MAX_CHUNK
+    let max = std.u64.MAX
+    let ranges: Vec<(u64, u64)> = [
+        (1, 10), (m + 1, m + 10),
+        (m - 2, m + 2), (2 * m - 2, 2 * m + 2),
+        (m - 3, 2 * m + 3),
+        (0, m), (m, 2 * m),
+        (m - 1, m + 1), (2 * m - 1, 2 * m + 1),
+        (2 * m + 1, 2 * m + 4),
+        (2 * m - 1, FILE_BIG + 100), (2 * m + 3, 3 * m + 1),
+        (FILE_BIG, FILE_BIG + 1), (FILE_BIG + 5, FILE_BIG + 9), (3 * m, 4 * m),
+        (7, 7), (m, m), (2 * m, 2 * m),
+        (m + 2, m - 2),
+        (max, max), (max, 0), (max - 1, max), (0, max),
+    ]
+    for r in ranges {
+        let lo = std.num.min(r.0, FILE_BIG)
+        let hi = std.num.clamp(r.1, lo, FILE_BIG)
+        assert f.range(r.0, r.1)? == whole.view_of()[lo..hi].to_vec()
+    }
+}
+
+test "only the chunks that hold bytes of a range are touched" {
+    let m = MAX_CHUNK
+    let max = std.u64.MAX
+    let none: Vec<u64> = []
+    let first: Vec<u64> = [0]
+    let two: Vec<u64> = [0, 1]
+    let second: Vec<u64> = [1]
+    let all: Vec<u64> = [0, 1, 2]
+    assert file_touched(3, 1, 2) == first
+    assert file_touched(3, m - 1, m + 1) == two
+    assert file_touched(3, m, 2 * m) == second
+    assert file_touched(3, 0, FILE_BIG) == all
+    assert file_touched(3, 0, max) == all
+    assert file_touched(3, 7, 7) == none
+    assert file_touched(3, m, m) == none
+    assert file_touched(3, m + 2, m - 2) == none
+    assert file_touched(3, 3 * m, 4 * m) == none
+    assert file_touched(3, max, max) == none
+    assert file_touched(3, max, 0) == none
+    assert file_touched(3, max - 1, max) == none
+    assert file_touched(0, 0, max) == none
+}
+
+test "a range visits no chunk that it doesn't touch" {
+    let m = MAX_CHUNK
+    let whole = file_big_want()
+    let f = file_make(FILE_BIG, false, .Chunks { count: 3, visit: file_visit_second })
+    let ranges: Vec<(u64, u64)> = [(m, m + 1), (m + 5, m + 9), (2 * m - 1, 2 * m), (m, 2 * m)]
+    for r in ranges {
+        assert f.range(r.0, r.1)? == whole.view_of()[r.0..r.1].to_vec()
+    }
+    let never = file_make(FILE_BIG, false, .Chunks { count: 3, visit: file_visit_never })
+    assert never.range(m + 3, m + 3)?.is_empty()
+    assert never.range(m + 9, m + 5)?.is_empty()
 }
 
 test "text is UTF-8 with no NUL byte" {

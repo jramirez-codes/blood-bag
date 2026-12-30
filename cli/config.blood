@@ -127,6 +127,7 @@ priv fn config_read(text: str) -> Config fails { Fault, std.json.Bad } {
     let hidden = false
     let compress = false
     let dev = false
+    let dev_out = ""
     let ns: Option<str> = .None
     let out: Option<str> = .None
     let max_mb: u64 = 64
@@ -143,7 +144,17 @@ priv fn config_read(text: str) -> Config fails { Fault, std.json.Bad } {
             "exclude" => { exclude = config_strings(f.value, key)? }
             "hidden" => { hidden = config_bool(f.value, key)? }
             "compress" => { compress = config_bool(f.value, key)? }
-            "dev" => { dev = config_bool(f.value, key)? }
+            "dev" => {
+                match f.value.kind()? {
+                    .Bool => { dev = f.value.as_bool()? }
+                    .Str => {
+                        dev_out = config_path("\"dev\"", f.value.as_str()?, false)?
+                        if dev_out == "." { fail config_fault("\"dev\" must be a folder of its own, not \".\"") }
+                        dev = true
+                    }
+                    _ => fail config_fault("\"dev\" must be true, false or a folder")
+                }
+            }
             "namespace" => { ns = .Some(config_str(f.value, "\"namespace\"")?) }
             "out" => {
                 let path = config_path("\"out\"", config_str(f.value, "\"out\"")?, false)?
@@ -167,8 +178,20 @@ priv fn config_read(text: str) -> Config fails { Fault, std.json.Bad } {
     }
     for folder in folders {
         let p = folder.path.clone()
-        if output == p || (p != "." && (output.starts_with("$p/") || p.starts_with("$output/"))) {
+        if config_overlaps(output, p) {
             fail config_fault("\"out\" ${shown(output)} must not be, hold or be inside the embedded folder ${shown(p)}")
+        }
+    }
+
+    if !dev_out.is_empty() {
+        if config_overlaps(dev_out, output) {
+            fail config_fault("\"dev\" ${shown(dev_out)} must not be, hold or be inside the output folder ${shown(output)}")
+        }
+        for folder in folders {
+            let p = folder.path.clone()
+            if config_overlaps(dev_out, p) {
+                fail config_fault("\"dev\" ${shown(dev_out)} must not be, hold or be inside the embedded folder ${shown(p)}")
+            }
         }
     }
 
@@ -181,9 +204,16 @@ priv fn config_read(text: str) -> Config fails { Fault, std.json.Bad } {
         out: output,
         compress,
         dev,
+        dev_out,
         max_total: max_mb * 1_048_576,
         values,
     }
+}
+
+/// Whether the folder `own`, which is written to, is, holds or is inside `other`. It may be inside
+/// `other` when that is `.`, as the scan leaves it out.
+priv fn config_overlaps(own: str, other: str) -> bool {
+    own == other || (other != "." && (own.starts_with("$other/") || other.starts_with("$own/")))
 }
 
 priv fn config_str(v: std.json.Cursor, label: str) -> str fails { Fault, std.json.Bad } {

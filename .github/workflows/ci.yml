@@ -37,3 +37,4 @@ jobs:
       - run: dev/example
       - run: dev/roundtrip
       - run: dev/readme
+      - run: dev/measure reads

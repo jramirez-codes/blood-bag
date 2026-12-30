@@ -128,16 +128,31 @@ priv fn command_gen(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys
 
     let assets = scan(root, config)?
     let outputs = render(config, assets, values)?
-    let count = apply(root, config.out, outputs, Manifest.of(assets, outputs, values))?
+    let dev_outputs = render_dev_folder(config, assets)?
+    let manifest = Manifest.of(assets, outputs, values)
+    let count = if config.dev_out.is_empty() {
+        apply(root, config.out, outputs, manifest)?
+    } else {
+        // Both folders are looked at before either is written, so a refusal leaves both as they were.
+        let library = plan(root, config.out, outputs, manifest)?
+        let dev = plan(root, config.dev_out, dev_outputs, Manifest.of([], dev_outputs, []))?
+        let written = carry_out(library, outputs)?
+        written + carry_out(dev, dev_outputs)?
+    }
 
     let total: u64 = 0
     for a in assets { total += a.bytes.len() }
     let what = "(${assets.len()} embedded, ${command_size(total)})"
+    let folders = if config.dev_out.is_empty() {
+        shown(config.out)
+    } else {
+        "${shown(config.out)} and ${shown(config.dev_out)}"
+    }
     let line = if count == 0 {
-        "up to date: ${shown(config.out)} $what\n"
+        "up to date: $folders $what\n"
     } else {
         let files = if count == 1 { "file" } else { "files" }
-        "wrote $count $files to ${shown(config.out)} $what\n"
+        "wrote $count $files to $folders $what\n"
     }
     std.sys.Stdio.write_out(line)?
     0
@@ -181,6 +196,7 @@ priv fn command_check(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         changes.push(.Stale)
         manifest_sort(mut changes)
     }
+    if !config.dev_out.is_empty() { command_check_dev(root, config, assets, mut changes)? }
     if changes.is_empty() {
         std.sys.Stdio.write_out("up to date\n")?
         return 0
@@ -193,4 +209,21 @@ priv fn command_check(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     }
     if gen_helps { std.sys.Stdio.eprintln("run blood-bag gen") }
     1
+}
+
+/// Adds what differs in the development folder to the changes of the output folder.
+priv fn command_check_dev(root: str, config: Config, assets: Vec<Asset>, mut changes: Vec<Change>) needs { std.sys.Fs } fails { Fault } {
+    let dir = manifest_folder(root, config.dev_out)?
+    if manifest_old(dir, config.dev_out)? is .None {
+        changes.push(.Missing(manifest_label(config.dev_out, MANIFEST_NAME)))
+    } else {
+        let outputs = render_dev_folder(config, assets)?
+        for change in compare(root, config.dev_out, outputs, Manifest.of([], outputs, []))? {
+            let repeated = change is .Stale | .Unfinished && changes.contains(change)
+            if !repeated { changes.push(change.clone()) }
+        }
+    }
+    // A new asset changes `dev.blood` too, and then the config and blood-bag are not the reason.
+    if changes.any({ c => !(c is .Stale | .Unknown(_)) }) { changes.retain { c => !(c is .Stale) } }
+    manifest_sort(mut changes)
 }

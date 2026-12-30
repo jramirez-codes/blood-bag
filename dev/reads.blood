@@ -1,0 +1,29 @@
+namespace app
+
+/// The median time in nanoseconds of `runs` calls of `read`.
+priv fn median(runs: u64, read: () -> u64 fails E) -> u64 fails E {
+    let times: Vec<u64> = []
+    for _ in 0..runs {
+        let start = std.perf.now_ns()
+        let n = read()?
+        let _ = n.black_box()
+        times.push(std.perf.now_ns() - start)
+    }
+    times.sort()
+    times[runs / 2]
+}
+
+/// Prints the median times of a small range, a full read and unpacking, for `dev/measure`.
+pub fn main() -> u8 fails { bag.Error, std.sys.IoError } {
+    let random = files.file("random.bin")?
+    let script = files.file("script.js")?
+    if random.gzip || !script.gzip {
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("random.bin must be stored plain and script.js compressed") }
+        return 1
+    }
+    let small = median(21) { => random.range(10, 20)?.len() }?
+    let full = median(21) { => random.bytes()?.len() }?
+    let unpack = median(5) { => script.bytes()?.len() }?
+    provide { std.sys.Host } { std.sys.Stdio.write_out("$small $full $unpack\n")? }
+    0
+}

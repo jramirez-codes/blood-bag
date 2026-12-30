@@ -155,9 +155,10 @@ bag_http.respond(req, bag_http.Options { fallback: "index.html", not_found: "404
 
 - `/users/7` gets `index.html` with status 200, and the app shows the right page. The redirect to a folder with an index comes first.
 - `/app.js` stays a 404 if it isn't embedded: `fallback` never answers a path whose last part has a `.` in it. Nor does it answer a
-  malformed path or one outside `prefix`.
+  path outside `prefix`, or one that isn't UTF-8 or has a NUL in it.
 - The fallback page has `cache_control` even with its hash in `v`, since the URL isn't its own.
-- Every 404 has the page `not_found` as its body, always whole: no `ETag`, `304` or ranges. It has `cache_control` too.
+- Every 404 from `respond` has the page `not_found` as its body, always whole: no `ETag`, `304` or ranges. It has `cache_control`
+  too. A bad escape such as `/%zz` never gets to `respond`: `http` answers it with a 400 of its own.
 - If `fallback` isn't embedded, the answer is a 404. If `not_found` isn't, the 404 is a plain one.
 
 ## `bag_http.url`

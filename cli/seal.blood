@@ -1,0 +1,38 @@
+// The checksum line of a generated file, which tells `gen` its own unedited files without a manifest.
+
+namespace blood_bag
+
+const SEAL_PREFIX: str = "// Checksum: "
+
+/// The file with a second line that holds the checksum of all the other lines.
+pub fn seal(bytes: Vec<u8>) -> Vec<u8> {
+    let first = seal_line_end(bytes)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(bytes.view_of()[0..first])
+    out.push_str("$SEAL_PREFIX${manifest_hash(bytes)}\n")
+    out.push_bytes(bytes.view_of()[first..])
+    out.into_vec()
+}
+
+/// Whether the second line is there and right, which proves that blood-bag made the file and nobody
+/// edited it.
+pub fn seal_is_right(bytes: Vec<u8>) -> bool {
+    if !manifest_has_header(bytes) { return false }
+    let first = seal_line_end(bytes)
+    // The prefix, 64 characters and the newline.
+    let end = first + SEAL_PREFIX.len() + 65
+    if end > bytes.len() || bytes[end - 1] != '\n' { return false }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(bytes.view_of()[0..first])
+    rest.push_bytes(bytes.view_of()[end..])
+    let line = std.bytes.of_str("$SEAL_PREFIX${manifest_hash(rest.into_vec())}\n")
+    bytes.view_of()[first..end].to_vec() == line
+}
+
+/// Where the second line starts.
+priv fn seal_line_end(bytes: Vec<u8>) -> u64 {
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' { return i + 1 }
+    }
+    bytes.len()
+}

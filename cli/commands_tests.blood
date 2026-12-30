@@ -6,6 +6,23 @@ priv fn command_test_output(name: str, body: str) -> Output {
     Output { name: name.clone(), bytes: std.bytes.of_str("$COMMAND_TEST_HEADER$body") }
 }
 
+/// An output as `render` leaves it, with its checksum.
+priv fn command_test_sealed(name: str, body: str) -> Output {
+    Output { name: name.clone(), bytes: seal(std.bytes.of_str("$COMMAND_TEST_HEADER$body")) }
+}
+
+priv fn command_test_exists(name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists("/p/embedded/assets/$name")?
+}
+
+priv fn command_test_put(output: Output) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("/p/embedded/assets/${output.name}", output.bytes)?
+}
+
+priv fn command_test_unlock() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove("/p/embedded/assets/blood-bag.lock.json")?
+}
+
 priv fn command_test_outputs(index: str) -> Vec<Output> {
     [command_test_output("index.blood", index), command_test_output("names.blood", "names")]
 }
@@ -381,5 +398,122 @@ test "check doesn't advise gen for a file that gen leaves alone" {
         command_test_write("data_0009.blood", "${COMMAND_TEST_HEADER}left")?
         let line = "unknown  \"embedded/assets/data_0009.blood\": blood-bag did not make it, so move or delete it\n"
         assert command_test_run(["check"])? == (1, line, "")
+    }
+}
+
+test "without a manifest, gen replaces its own unedited files" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(r#"{"folders": ["assets"]}"#, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        command_test_unlock()?
+        command_test_project(r#"{"folders": ["assets"]}"#, "two", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
+    }
+}
+
+test "without a manifest and with nothing changed, only the manifest is written" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        let outputs: Vec<Output> = [command_test_sealed("index.blood", "one"), command_test_sealed("names.blood", "names")]
+        assert command_test_apply(outputs)? == 3
+        command_test_unlock()?
+        assert command_test_apply(outputs)? == 1
+        assert command_test_exists("blood-bag.lock.json")?
+    }
+}
+
+test "without a manifest, only a sealed leftover with a name of gen's is removed" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        let outputs: Vec<Output> = [command_test_sealed("index.blood", "one")]
+        assert command_test_apply(outputs)? == 2
+        command_test_unlock()?
+
+        let gone = ["data_0003.blood", "data_10000.blood", "dev.blood", "names.blood", "values.blood"]
+        let kept = ["other.blood", "data_3.blood", "data_00005.blood", "data_000a.blood", "data_.blood"]
+        for name in gone { command_test_put(command_test_sealed(name, "left"))? }
+        for name in kept { command_test_put(command_test_sealed(name, "left"))? }
+        let edited = command_test_sealed("data_0004.blood", "left")
+        edited.bytes.push('!')
+        command_test_put(edited)?
+
+        // The five leftovers and the manifest.
+        assert command_test_apply(outputs)? == 6
+        for name in gone { assert !command_test_exists(name)? }
+        for name in kept { assert command_test_exists(name)? }
+        assert command_test_exists("data_0004.blood")?
+    }
+}
+
+test "without a manifest, an edited file is refused and nothing is written" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/embedded/assets")?
+        command_test_put(command_test_sealed("index.blood", "old"))?
+        command_test_put(command_test_sealed("data_0003.blood", "left"))?
+        let edited = command_test_sealed("names.blood", "names")
+        edited.bytes.push('!')
+        command_test_put(edited)?
+        let before = command_test_read("names.blood")?
+
+        let message = command_test_refusal(command_test_outputs("one"))
+        assert message.contains("\"embedded/assets/names.blood\" is in the way")
+        assert command_test_read("names.blood")? == before
+        assert command_test_read("index.blood")?.ends_with("old")
+        assert command_test_exists("data_0003.blood")?
+        assert !command_test_exists("blood-bag.lock.json")?
+    }
+}
+
+test "without a manifest, a header with a wrong checksum is refused" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/embedded/assets")?
+        let wrong = "${COMMAND_TEST_HEADER}$SEAL_PREFIX${manifest_hash(std.bytes.of_str("other"))}\nmine"
+        command_test_write("names.blood", wrong)?
+        assert command_test_refusal(command_test_outputs("one")).contains("does not list it")
+        assert command_test_read("names.blood")? == wrong
+    }
+}
+
+test "a sealed file that the manifest doesn't list is refused" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        let _ = command_test_apply([command_test_sealed("index.blood", "one")])?
+        command_test_put(command_test_sealed("names.blood", "old"))?
+        let outputs: Vec<Output> = [command_test_sealed("index.blood", "one"), command_test_sealed("names.blood", "new")]
+        assert command_test_refusal(outputs).contains("does not list it")
+        assert command_test_read("names.blood")?.ends_with("old")
+    }
+}
+
+test "a gen without a manifest that was stopped still removes its leftovers" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(r#"{"folders": ["assets"]}"#, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        let new = Manifest.parse(command_test_read("blood-bag.lock.json")?)?
+        let leftover = command_test_sealed("data_0007.blood", "left")
+        command_test_put(leftover)?
+        let entries: Vec<Entry> = [Entry { name: leftover.name.clone(), hash: manifest_hash(leftover.bytes) }]
+        command_test_write("blood-bag.lock.json", Manifest.write(manifest_unfinished(.None, new, entries)))?
+
+        assert command_test_run(["gen"])?.0 == 0
+        assert !command_test_exists("data_0007.blood")?
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
+    }
+}
+
+test "without a manifest, a mix of old and new files recovers" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(r#"{"folders": ["assets"]}"#, "one", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        let old = command_test_read("names.blood")?
+        command_test_project(r#"{"folders": ["assets"]}"#, "two", "")?
+        assert command_test_run(["gen"])?.0 == 0
+        assert command_test_read("names.blood")? != old
+        command_test_write("names.blood", old)?
+        command_test_unlock()?
+
+        assert command_test_run(["gen"])?.0 == 0
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
     }
 }

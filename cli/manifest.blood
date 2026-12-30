@@ -77,7 +77,8 @@ pub fn Manifest.of(assets: Vec<Asset>, outputs: Vec<Output>, values: Vec<Value>)
 }
 
 /// Makes the output folder hold `outputs` and `manifest`, and says how many files it wrote or
-/// removed. Nothing is written if any file in the way is not ours.
+/// removed. Nothing is written if any file in the way is not ours. The manifest says which are; without
+/// one, a right checksum does, so that a deleted manifest costs nothing.
 pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u64 needs { std.sys.Fs } fails { Fault } {
     let dir = manifest_folder(root, out)?
     let old = manifest_old(dir, out)?
@@ -102,17 +103,20 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
             let disk = manifest_bytes(path, label)?
             // Also when the manifest doesn't know it, as after deleting the manifest.
             if disk == outputs[i].bytes { continue }
-            if !old_files.contains(outputs[i].name) {
+            let listed = old_files.contains(outputs[i].name)
+            if !listed && !(old is .None && seal_is_right(disk)) {
                 fail Fault.new("${shown(label)} is in the way, and ${shown(MANIFEST_NAME)} does not list it: move or delete it")
             }
-            if !manifest_has_header(disk) {
+            if listed && !manifest_has_header(disk) {
                 fail Fault.new("${shown(label)} was edited and no longer says that blood-bag made it: move it away")
             }
         }
         writes.push(i)
     }
 
+    let leftovers: Vec<Entry> = if old is .None { manifest_leftovers(dir, out, made)? } else { [] }
     let removes: Vec<str> = []
+    for e in leftovers { removes.push(e.name.clone()) }
     if old is .Some(m) {
         for e in m.files {
             if made.contains(e.name) { continue }
@@ -134,7 +138,7 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
         std.sys.IoError { kind, .. } => fail manifest_io(out, kind)
     }
     if !writes.is_empty() || !removes.is_empty() {
-        let marker = std.bytes.of_str(Manifest.write(manifest_unfinished(old, manifest)))
+        let marker = std.bytes.of_str(Manifest.write(manifest_unfinished(old, manifest, leftovers)))
         manifest_put(lock_path, lock_label, marker)?
     }
     let count: u64 = 0
@@ -154,8 +158,9 @@ pub fn apply(root: str, out: str, outputs: Vec<Output>, manifest: Manifest) -> u
 }
 
 /// The manifest that stands while files are being changed: it names every file of before and after, so
-/// that the next `gen` knows all of them as its own.
-priv fn manifest_unfinished(old: Option<Manifest>, new: Manifest) -> Manifest {
+/// that the next `gen` knows all of them as its own. `leftovers` are those that only their checksum
+/// gave away: once a manifest stands, nothing looks for them again.
+priv fn manifest_unfinished(old: Option<Manifest>, new: Manifest, leftovers: Vec<Entry>) -> Manifest {
     let assets: Vec<Entry> = []
     let files: Vec<Entry> = []
     let values: Vec<Value> = []
@@ -170,8 +175,49 @@ priv fn manifest_unfinished(old: Option<Manifest>, new: Manifest) -> Manifest {
             if !named.contains(e.name) { files.push(Entry { name: e.name.clone(), hash: e.hash.clone() }) }
         }
     }
+    // There are leftovers only without an old manifest, so no name is here twice.
+    for e in leftovers { files.push(Entry { name: e.name.clone(), hash: e.hash.clone() }) }
     for v in new.values { values.push(Value { name: v.name.clone(), text: v.text.clone() }) }
     Manifest { assets, files, values, unfinished: true }
+}
+
+/// The files in the output folder that an earlier `gen` made and `made` no longer has, for when there
+/// is no manifest to name them. Only a name that `gen` uses and a right checksum make one.
+priv fn manifest_leftovers(dir: str, out: str, made: Set<str>) -> Vec<Entry> needs { std.sys.Fs } fails { Fault } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail manifest_io(out, kind) }
+            []
+        }
+    }
+    let names: Vec<str> = []
+    for entry in entries {
+        if !made.contains(entry.name) && manifest_is_generated_name(entry.name) { names.push(entry.name.clone()) }
+    }
+    names.sort()
+
+    let found: Vec<Entry> = []
+    for name in names {
+        let label = manifest_label(out, name)
+        let path = std.path.join(dir, name)
+        if manifest_kind(path, label)? is .Some(kind) && kind is .File {
+            let bytes = manifest_bytes(path, label)?
+            if seal_is_right(bytes) { found.push(Entry { name: name.clone(), hash: manifest_hash(bytes) }) }
+        }
+    }
+    found
+}
+
+/// Whether `gen` could have given a file this name.
+priv fn manifest_is_generated_name(name: str) -> bool {
+    if name == "index.blood" || name == "names.blood" || name == VALUES_NAME || name == "dev.blood" { return true }
+    if name.len() < 15 || !name.starts_with("data_") || !name.ends_with(".blood") { return false }
+    // At least four digits, and a longer number never starts with a zero.
+    if name.len() > 15 && name.byte(5) == '0' { return false }
+    for i in 5..name.len() - 6 {
+        if !std.text.is_ascii_digit(name.byte(i)) { return false }
+    }
+    true
 }
 
 /// How the folder, as `gen` last left it, differs from what `gen` would make now: `manifest` and

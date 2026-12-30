@@ -52,6 +52,10 @@ pub fn render(config: Config, assets: Vec<Asset>, values: Vec<Value>) -> Vec<Out
     if config.dev {
         out.push(Output { name: "dev.blood", bytes: render_dev(ns, assets) })
     }
+    for output in mut out {
+        let sealed = seal(output.bytes)
+        output.bytes = sealed
+    }
     out
 }
 

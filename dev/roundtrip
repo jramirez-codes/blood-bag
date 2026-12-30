@@ -44,11 +44,15 @@ checks() { # one change at a time, on a small project
     echo one > "$app/files/a.txt"
     echo two > "$app/files/b.txt"
     dev/blood --sh "cd $app && $root/blood-bag gen && $root/blood-bag check"
-    touch "$1/mark"
+    local before after newer
+    before=$(find "$app/embedded" -type f | sort)
+    # An old date, so that a file written again is newer even where times are whole seconds.
+    touch -t 200001010000 "$1/mark"
+    find "$app/embedded" -type f -exec touch -t 200001010000 {} +
     dev/blood --sh "cd $app && $root/blood-bag gen"
-    local newer
+    after=$(find "$app/embedded" -type f | sort)
     newer=$(find "$app/embedded" -type f -newer "$1/mark")
-    [ -z "$newer" ] || { echo "gen wrote files though nothing had changed" >&2; return 1; }
+    [ "$before" = "$after" ] && [ -z "$newer" ] || { echo "gen wrote files though nothing had changed" >&2; return 1; }
     echo three > "$app/files/c.txt"; expect "$1" 'added'; rm "$app/files/c.txt"
     echo 2 > "$app/files/b.txt"; expect "$1" 'changed'; echo two > "$app/files/b.txt"
     mv "$app/files/b.txt" "$app/b"; expect "$1" 'removed'; mv "$app/b" "$app/files/b.txt"

@@ -106,3 +106,13 @@ test "no real file is touched" {
 - **Expected:** it runs, since `std.sys.MemFs` reaches nothing outside the program.
 - **Happened:** `service_wiring`: "cannot provide `app.Disk`: package does not declare capability `.Fs`".
 - **In blood-bag:** `bag` says `test_caps: [.Fs]`, which holds for its own tests only. `caps` stays `[]`.
+
+## Not pinned down: `UseUninit` for a value whose field is assigned in branches
+
+- **Seen in:** a draft of `respond_file` in `http/respond.blood`. It made `let res = http.Response.empty(status)`, assigned `res.body`
+  in the branches of an `if`, one of them with a call that can fail (`.Bytes(file.range(from, to)?)`), and then called
+  `res = helper(move res, ..)`.
+- **Expected:** it checks.
+- **Happened:** `[lower] unsupported ownership: BIR ownership rule UseUninit`.
+- **No small program shows it yet:** the attempts to reduce it all passed.
+- **In blood-bag:** the body is chosen first with `let body = if ..`, and the response is built from it at once.

@@ -13,11 +13,14 @@ namespace bag_http
 pub struct Options {
     /// The file served for a folder, `""` for none.
     pub index: str = "index.html"
-    /// The `Cache-Control` header, `""` for none.
+    /// The `Cache-Control` header, `""` for none. A URL from `url` gets its own.
     pub cache_control: str = "no-cache"
     /// The part of the URL before the embedded path. Starts and ends with `/`.
     pub prefix: str = "/"
 }
+
+/// The `Cache-Control` of a file whose URL holds its current hash.
+const RESPOND_IMMUTABLE: str = "public, max-age=31536000, immutable"
 
 /// Answers a GET or HEAD request with an embedded file: ETags, gzip and single byte ranges.
 /// Only a path that is exactly an embedded one is served; no file system is read for it.
@@ -39,7 +42,8 @@ pub fn respond(req: http.Request, options: Options = Options {}) -> http.Respons
     if asked.is_empty() || asked.ends_with("/") { asked.push(options.index) }
     try {
         let file = bag.Files.file(asked)?
-        respond_file(req, file, options.cache_control, is_head)?
+        let cache_control = if url_is_current(req, file) { RESPOND_IMMUTABLE } else { options.cache_control }
+        respond_file(req, file, cache_control, is_head)?
     } catch {
         bag.Error.NotFound { .. } => respond_missing(req, raw, key, options.index),
         bag.Error.NotText { .. } | bag.Error.Corrupt { .. } | bag.Error.Unreadable { .. } => http.Response.status(500),

@@ -137,7 +137,8 @@ pub fn main() -> u8 fails { bag.Error, bag_dev.ReleaseBuild } {
 ```
 
 Your code reads through the service `bag.Files`, as in `bag.Files.text("index.html")?`, and each `main` picks where the files come
-from. In a release build `disk` fails, so development mode can't be shipped by accident.
+from. In a release build `disk` fails, so development mode can't be shipped by accident. A library that others fetch needs
+[one more setting](docs/reference.md#development-mode-in-a-library).
 
 ## Build details
 

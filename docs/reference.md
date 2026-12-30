@@ -15,7 +15,7 @@ It sits next to your `package.blood`. Only `folders` is required. A key that doe
 | `namespace` | the folder's name | the namespace of the generated code |
 | `out` | `embedded/<namespace>` | where the generated code goes |
 | `compress` | `false` | store a file with gzip when that saves at least a tenth and 512 bytes |
-| `dev` | `false` | generate `disk`, for development mode. Keep it off in a library, see [Limits](#limits) |
+| `dev` | `false` | generate `disk`, for development mode. `true` puts it into `out`. A library that others fetch needs a folder instead, see [below](#development-mode-in-a-library) |
 | `max_total_mb` | `64` | refuse to embed more than this in total, up to 4096 |
 | `values` | `{}` | the build details and what they are without a `--define` |
 
@@ -31,7 +31,9 @@ is any number of folders. A pattern without `/`, such as `*.map`, matches the fi
 
 - `blood-bag init [FOLDER]` writes `blood-bag.json`. It doesn't replace one.
 - `blood-bag gen [--define NAME=TEXT]...` writes the code. If nothing changed, it writes nothing. It only replaces or removes files
-  it made itself. If it is stopped halfway, run it again.
+  it made itself. If it is stopped halfway, run it again. If `blood-bag.lock.json` was deleted, it knows its own files by the
+  checksum in their second line, and refuses to replace one that was edited. Files from before there was a checksum are refused too:
+  move or delete those.
 - `blood-bag check` exits 1 and names each file that was added, changed or removed since `gen`, and each generated file that was
   edited by hand. Values given with `--define` make no difference. It also names `.blood` files in the output folder that `gen`
   didn't make: move or delete those, since `gen` leaves them alone.
@@ -70,6 +72,37 @@ A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text` and `
 | `f.stored()` | the contents as they are stored, which for a file with `gzip` is gzip |
 
 Text means valid UTF-8 without a NUL byte.
+
+## Development mode in a library
+
+Blood refuses `dbg` in a fetched package, and `disk` needs it. So in a library that others fetch, `"dev": true` breaks `blood check` for
+everyone who uses it. Name a folder in another member of your workspace instead. Who fetches the library doesn't get that member:
+
+```
+blood-bag.json       run blood-bag here
+workspace.blood      members: ["lib", "devtools"]
+lib/                 the library that others fetch, with files/ and embedded/assets/
+devtools/            a program of your own, with embedded/
+```
+
+```json
+{
+  "folders": ["lib/files"],
+  "namespace": "mylib.assets",
+  "out": "lib/embedded/assets",
+  "dev": "devtools/embedded"
+}
+```
+
+- `disk` is then in the namespace with `_dev` at the end: `bag_dev.Disk(mylib.assets_dev.disk(".")?)`. The `"."` is the folder of
+  `blood-bag.json`.
+- `devtools` depends on `bag_dev`, on `bag` if it names it, and on the library. The library depends on `bag` only.
+- The folder has a `blood-bag.lock.json` of its own. Commit both folders. `gen` and `check` cover both.
+- The namespace has to start with the name of the library's package, here `mylib`: Blood refuses anything else in a fetched package.
+- The folder is for generated code only, so name `devtools/embedded` and not `devtools`: `check` fails on every other `.blood` file in it.
+  It must not overlap `out` or an embedded folder.
+- If you rename the folder, or set `dev` to `true` or `false` again, delete the old one yourself. `gen` leaves it there, and `check`
+  doesn't look at it any more.
 
 ## The service `bag.Files`
 
@@ -118,8 +151,7 @@ share in front of them, or replace the header of the answer.
   `embedded/** -text` to `.gitattributes`. `blood-bag check` notices if it happened.
 - **Blood files inside an embedded folder** are loaded as your own code. List the folder in `package.blood`:
   `unloaded: ["assets/*"]`.
-- **A library that others fetch must keep `dev` off.** Blood refuses `dbg` in a fetched package, and `disk` needs it, so
-  `blood check` fails in the project that uses the library.
+- **A library that others fetch must not set `"dev": true`.** Give it a [folder](#development-mode-in-a-library) in another member.
 - **Compressed files are unpacked at every call.** Keep the result if you need it often.
 - **Two files with one name in different case** both work, but a case-insensitive disk can hold only one of them.
 - **Tested on x86_64 Linux** with Blood 0.0.28, and nowhere else yet.

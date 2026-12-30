@@ -50,6 +50,8 @@ pub struct Config {
     pub compress: bool = false
     /// Whether to generate `disk`, for development mode.
     pub dev: bool = false
+    /// The folder of its own that `disk` goes to, relative to the config file, or `""` for the output folder.
+    pub dev_out: str = ""
     /// The most bytes that all files may have together.
     pub max_total: u64
     /// Build values and what they are without a `--define`, sorted by name.

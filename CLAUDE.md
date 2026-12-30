@@ -22,6 +22,8 @@ A Blood library, and the command that generates code for it, which embed files i
 - As byte literals, 1 MB of random bytes: 1.4 s for a release build. 4 MB in four chunks: 3.4 s. The binary grows by the size of the data.
 - Many calls to one large `match` whose arms hold a function pointer make `check` take minutes. Hence one function per file in `names.blood`.
 - `dbg` calls `Show` in a development build only. The generated `disk` relies on it to refuse release builds.
+- CI also runs on ARM Linux and macOS 15. macOS has no Docker there: `dev/install-macos` installs Blood on the runner and `BLOOD_BAG_NATIVE=1`
+  makes `dev/blood` use it. So the `dev/` scripts that CI runs must work with bash 3.2 and BSD tools. APFS refuses file names that aren't UTF-8.
 - `dbg` is refused in a fetched package only, not in the other members of its repository. Hence `"dev"` can name a folder in another member.
 - A fetched package can only declare namespaces that start with its own name. As a workspace member it can declare any.
 - Cloning a `str` constant copies nothing, and `http` sends `Body.Text` like `Body.Bytes`, with one copy into its send buffer. A 4 MB

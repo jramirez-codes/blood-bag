@@ -1,0 +1,57 @@
+# Upgrades Blood when a new version ships, and opens one pull request: https://github.com/jramirez-codes/blood-transfuse
+# It raises the pin in workspace.blood, but not the version and the checksums in dev/, which CI tests with.
+# Raise those by hand in the same pull request, or CI still passes with the old compiler
+name: Blood upgrade
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: blood-transfuse
+  cancel-in-progress: false
+# Two jobs, so that the one that runs project code never holds a token that can write
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    # 9 blood commands at up to 15 minutes each, 15 for adding dependency entries, 10 for the rest, and
+    # 2 times 15 for each of the two `verify` commands
+    timeout-minutes: 220
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jramirez-codes/blood-transfuse@e93027083772d250ac4b1da43f4965882c642a6d # v0.3.1
+        id: engine
+        # Run after blood check and blood test, before and after the upgrade
+        with:
+          verify: |
+            blood build blood_bag.main --release -o blood-bag
+            blood build site.main --release -o build/site
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blood-transfuse
+          path: ${{ steps.engine.outputs.results }}
+          if-no-files-found: error
+          retention-days: 7
+  # Never run project code in this job: it can write to the repository
+  publish:
+    needs: upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: blood-transfuse
+          path: ${{ runner.temp }}/results
+      - uses: jramirez-codes/blood-transfuse/publish@e93027083772d250ac4b1da43f4965882c642a6d # v0.3.1
+        with:
+          results: ${{ runner.temp }}/results

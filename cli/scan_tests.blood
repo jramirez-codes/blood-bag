@@ -217,7 +217,13 @@ test "scan: on the host, links and a name that is not UTF-8" {
 
         let name = std.bytes.of_str("$root/w/d/bad")
         name.push(255)
-        std.sys.Fs.write_os(std.path.OsPath.from_bytes(name), [])?
+        let written = try std.sys.Fs.write_os(std.path.OsPath.from_bytes(name), [])
+        if std.os.macos() {
+            // Its file system refuses such a name, so there is nothing to find.
+            assert written.is_err()
+            return
+        }
+        assert written.is_ok()
         let got = scan_test_run(root, r#"{"folders": ["w"]}"#)
         assert got == "blood-bag.json: folder \"w/d\" holds a name that is not UTF-8: \"bad�\""
     }

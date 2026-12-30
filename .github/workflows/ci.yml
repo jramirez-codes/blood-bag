@@ -27,6 +27,13 @@ jobs:
       - run: ./blood-bag --version
       - run: ../../blood-bag check
         working-directory: examples/site
+      - name: gen writes the committed code of the example, byte for byte
+        run: |
+          rm -r embedded
+          ../../blood-bag gen
+          git add -A .
+          git diff --cached --exit-code --stat .
+        working-directory: examples/site
       - run: dev/example
       - run: dev/roundtrip
       - run: dev/readme

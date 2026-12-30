@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Reports build time, memory of the build, binary size and start time with 1, 5 and 20 MB embedded, plain and compressed,
-# as a Markdown table. Needs ./blood-bag. Takes about a minute: the builds run one at a time.
+# as a Markdown table. Then the time of reads of a 20 MB file, as a second table. It fails if 10 bytes of the file don't
+# come much faster than all of it. `dev/measure reads` does only the reads.
+# Needs ./blood-bag. Takes about a minute: the builds run one at a time.
 #
 # Half of the bytes are random (like images) and half are text that packs well (like scripts).
 # "Build" is a release build with an empty cache, and "Memory" the most that the compiler held. "Start" is the median of 21 runs of a program that
 # reads one embedded file, process start included.
 set -euo pipefail
+[ $# = 0 ] || [ "$*" = reads ] || { echo "usage: dev/measure [reads]" >&2; exit 2; }
 cd "$(dirname "$0")/.."
 root=$PWD
 [ -x blood-bag ] || { echo "build blood-bag first" >&2; exit 2; }
@@ -33,25 +36,54 @@ open(folder + "/script.js", "w").write(text[:size])
 EOF
 }
 
-rows=()
-for size in 0 1 5 20; do
-    for kind in plain compressed; do
-        [ "$size-$kind" != 0-compressed ] || continue
-        name=$size-$kind
-        prepare "$name" "$size" "$([ $kind = compressed ] && echo true || echo false)"
-        dev/blood --sh "set -e; cd $work/$name/app; $root/blood-bag gen >&2
-            t0=\$(date +%s%N); XDG_CACHE_HOME=\$(mktemp -d) HOME=\$(mktemp -d) blood build app.main -o app >&2 & p=\$!; most=0
-            while kill -0 \$p 2>/dev/null; do now=\$(grep -s VmHWM /proc/\$p/status | tr -dc 0-9 || true); [ \${now:-0} -le \$most ] || most=\$now; sleep 0.02; done
-            wait \$p; t1=\$(date +%s%N)
-            for i in \$(seq 21); do a=\$(date +%s%N); ./app 2>/dev/null; b=\$(date +%s%N); echo \$((b - a)); done | sort -n | sed -n 11p
-            echo \$((t1 - t0)); stat -c %s app; echo \$most" > "$work/$name.txt" 2> "$work/$name.log" || { cat "$work/$name.log" >&2; exit 1; }
-        { read -r start; read -r build; read -r bytes; read -r memory; } < "$work/$name.txt"
-        rows+=("$(awk -v s="$size" -v k="$kind" -v b="$build" -v n="$bytes" -v t="$start" -v m="$memory" \
-            'BEGIN { printf "| %s | %s | %.1f s | %.0f MB | %.2f MB | %.1f ms |", s == 0 ? "nothing" : s " MB", s == 0 ? "" : k, b / 1e9, m / 1e3, n / 1e6, t / 1e6 }')")
+builds() {
+    local rows=() size kind name start build bytes memory
+    for size in 0 1 5 20; do
+        for kind in plain compressed; do
+            [ "$size-$kind" != 0-compressed ] || continue
+            name=$size-$kind
+            prepare "$name" "$size" "$([ $kind = compressed ] && echo true || echo false)"
+            dev/blood --sh "set -e; cd $work/$name/app; $root/blood-bag gen >&2
+                t0=\$(date +%s%N); XDG_CACHE_HOME=\$(mktemp -d) HOME=\$(mktemp -d) blood build app.main -o app >&2 & p=\$!; most=0
+                while kill -0 \$p 2>/dev/null; do now=\$(grep -s VmHWM /proc/\$p/status | tr -dc 0-9 || true); [ \${now:-0} -le \$most ] || most=\$now; sleep 0.02; done
+                wait \$p; t1=\$(date +%s%N)
+                for i in \$(seq 21); do a=\$(date +%s%N); ./app 2>/dev/null; b=\$(date +%s%N); echo \$((b - a)); done | sort -n | sed -n 11p
+                echo \$((t1 - t0)); stat -c %s app; echo \$most" > "$work/$name.txt" 2> "$work/$name.log" || { cat "$work/$name.log" >&2; exit 1; }
+            { read -r start; read -r build; read -r bytes; read -r memory; } < "$work/$name.txt"
+            rows+=("$(awk -v s="$size" -v k="$kind" -v b="$build" -v n="$bytes" -v t="$start" -v m="$memory" \
+                'BEGIN { printf "| %s | %s | %.1f s | %.0f MB | %.2f MB | %.1f ms |", s == 0 ? "nothing" : s " MB", s == 0 ? "" : k, b / 1e9, m / 1e3, n / 1e6, t / 1e6 }')")
+        done
     done
-done
-echo "$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//'), $(uname -sm), Blood $(dev/blood --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1) in Docker, $(date +%Y-%m-%d)"
-echo
-echo "| Embedded | Stored | Build | Memory | Binary | Start |"
-echo "|---|---|---|---|---|---|"
-printf '%s\n' "${rows[@]}"
+    echo "$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//'), $(uname -sm), Blood $(dev/blood --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1) in Docker, $(date +%Y-%m-%d)"
+    echo
+    echo "| Embedded | Stored | Build | Memory | Binary | Start |"
+    echo "|---|---|---|---|---|---|"
+    printf '%s\n' "${rows[@]}"
+}
+
+ms() { awk -v n="$1" 'BEGIN { printf "%.2f ms", n / 1e6 }'; }
+
+reads() {
+    local small full unpack
+    prepare reads 40 true # 20,000,000 random bytes and as many of text
+    cp dev/reads.blood "$work/reads/app/main.blood"
+    dev/blood --sh "set -e; cd $work/reads/app; $root/blood-bag gen >&2; blood build app.main --release -o app >&2; ./app" \
+        > "$work/reads.txt" 2> "$work/reads.log" || { cat "$work/reads.log" >&2; exit 1; }
+    read -r small full unpack < "$work/reads.txt"
+    echo "| Read of a 20 MB file | Time |"
+    echo "|---|---|"
+    echo "| 10 bytes of it | $(ms "$small") |"
+    echo "| all of it | $(ms "$full") |"
+    echo "| all of it, compressed | $(ms "$unpack") |"
+    # A ratio and not a fixed time: both times come from one run, so a slow machine doesn't fail.
+    [ $((small * 5)) -le "$full" ] || {
+        echo "dev/measure: a small range is slow: 10 bytes took $(ms "$small"), all of the file $(ms "$full")" >&2
+        exit 1
+    }
+}
+
+if [ $# = 0 ]; then
+    builds
+    echo
+fi
+reads

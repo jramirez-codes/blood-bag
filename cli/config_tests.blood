@@ -1,0 +1,259 @@
+namespace blood_bag
+
+/// The message of the fault that reading `text` raises, or nothing.
+priv fn config_test_fault(text: str) -> str {
+    try {
+        let _ = Config.parse(text)?
+        ""
+    } catch {
+        Fault { message } => message.clone(),
+    }
+}
+
+/// Whether `text` is refused with a one-line message that holds `part`.
+priv fn config_test_refused(text: str, part: str) -> bool {
+    let message = config_test_fault(text)
+    message.starts_with("blood-bag.json: ") && message.contains(part) && !message.contains("\n")
+}
+
+/// Whether `rest` added to a config with a folder is refused with a message that holds `part`.
+priv fn config_test_refused_key(rest: str, part: str) -> bool {
+    config_test_refused("{\"folders\": [\"assets\"], $rest}", part)
+}
+
+test "config: defaults" {
+    let c = Config.parse(r#"{"folders": ["web/Static Files"]}"#)?
+    assert c.folders.len() == 1
+    assert c.folders[0].path == "web/Static Files"
+    assert c.folders[0].at == ""
+    assert c.include == ["**"]
+    assert c.exclude.is_empty()
+    assert !c.hidden && !c.compress && !c.dev
+    assert c.ns == "static_files"
+    assert c.out == "embedded/static_files"
+    assert c.max_total == 64 * 1_048_576
+    assert c.values.is_empty()
+}
+
+test "config: every key" {
+    let c = Config.parse(r#"{
+        "folders": ["./a/", {"path": "b/./c", "at": "static/"}, {"path": "."}],
+        "include": ["*.css"],
+        "exclude": ["x/**"],
+        "hidden": true,
+        "compress": true,
+        "dev": true,
+        "namespace": "app.web_2",
+        "out": "./gen/web/",
+        "max_total_mb": 4096,
+        "values": {"b": "2 $x", "a_1": "\u00e9"}
+    }"#)?
+    assert c.folders.len() == 3
+    assert c.folders[0].path == "a" && c.folders[0].at == ""
+    assert c.folders[1].path == "b/c" && c.folders[1].at == "static/"
+    assert c.folders[2].path == "."
+    assert c.include == ["*.css"]
+    assert c.exclude == ["x/**"]
+    assert c.hidden && c.compress && c.dev
+    assert c.ns == "app.web_2"
+    assert c.out == "gen/web"
+    assert c.max_total == 4096 * 1_048_576
+    assert c.values.len() == 2
+    assert c.values[0].name == "a_1" && c.values[0].text == "é"
+    assert c.values[1].name == "b" && c.values[1].text == "2 $$x"
+}
+
+/// The default namespace and output folder for a config whose first folder is `folder`.
+priv fn config_test_defaults(folder: str) -> str {
+    try {
+        let c = Config.parse("{\"folders\": [\"$folder\"]}")?
+        "${c.ns} ${c.out}"
+    } catch {
+        Fault { message } => message.clone(),
+    }
+}
+
+test "config: default namespace and output" {
+    assert config_test_defaults("a/Web-UI.v2") == "web_ui_v2 embedded/web_ui_v2"
+    assert config_test_defaults("9lives") == "_9lives embedded/_9lives"
+    assert config_test_defaults(".") == "assets embedded/assets"
+    assert config_test_defaults("é-!") == "assets embedded/assets"
+    assert config_test_defaults("test") == "test_files embedded/test_files"
+    assert config_test_defaults("is") == "is_files embedded/is_files"
+    assert config_test_defaults("std") == "std_files embedded/std_files"
+    assert config_test_defaults("bag") == "bag_files embedded/bag_files"
+    assert Config.parse(r#"{"folders": ["a"], "namespace": "x.std"}"#)?.out == "embedded/x_std"
+}
+
+test "config: invalid JSON names the place" {
+    assert config_test_refused("{\"folders\": [\"a\"],\n  oops}", "invalid JSON")
+    assert config_test_refused("{\"folders\": [\"a\"],\n  oops}", "2:3")
+    assert config_test_refused("", "invalid JSON")
+    assert config_test_refused(r#"{"folders": ["a"]} x"#, "1:20")
+    assert config_test_refused(r#"{"folders": ["a"], "values": {"a": "\q"}}"#, "invalid JSON")
+    assert config_test_refused("[1]", "one JSON object")
+}
+
+test "config: unknown key and key given twice" {
+    assert config_test_refused_key(r#""extra": 1"#, r#"unknown key "extra""#)
+    assert config_test_refused_key(r#""a\nb": 1"#, r#""a\u{10}b""#)
+    assert config_test_refused_key(r#""dev": true, "d\u0065v": false"#, r#"key "dev" is given twice"#)
+    assert config_test_refused(r#"{"folders": [{"path": "a", "to": "b"}]}"#, r#""folders": unknown key "to""#)
+    assert config_test_refused(r#"{"folders": [{"path": "a", "path": "b"}]}"#, r#"key "path" is given twice"#)
+    assert config_test_refused_key(r#""values": {"a": "1", "a": "2"}"#, r#""values": "a" is given twice"#)
+}
+
+test "config: wrong types name the key" {
+    assert config_test_refused(r#"{"folders": "a"}"#, r#""folders""#)
+    assert config_test_refused(r#"{"folders": [1]}"#, r#""folders""#)
+    assert config_test_refused(r#"{"folders": [{"path": 1}]}"#, r#""path""#)
+    assert config_test_refused(r#"{"folders": [{"path": "a", "at": null}]}"#, r#""at""#)
+    assert config_test_refused(r#"{"folders": [{"at": "a"}]}"#, r#""path""#)
+    assert config_test_refused_key(r#""include": "a""#, r#""include""#)
+    assert config_test_refused_key(r#""exclude": [1]"#, r#""exclude""#)
+    assert config_test_refused_key(r#""hidden": 1"#, r#""hidden""#)
+    assert config_test_refused_key(r#""compress": "yes""#, r#""compress""#)
+    assert config_test_refused_key(r#""dev": null"#, r#""dev""#)
+    assert config_test_refused_key(r#""namespace": 1"#, r#""namespace""#)
+    assert config_test_refused_key(r#""out": []"#, r#""out""#)
+    assert config_test_refused_key(r#""values": []"#, r#""values""#)
+    assert config_test_refused_key(r#""values": {"a": 1}"#, r#""values""#)
+}
+
+test "config: folders are required and not empty" {
+    assert config_test_refused("{}", r#""folders""#)
+    assert config_test_refused(r#"{"folders": []}"#, r#""folders""#)
+}
+
+test "config: bad paths" {
+    let bad: Vec<str> = ["", "/a", "a\\\\b", "a\\u0000b", "a//b", "a/../b", "..", "a//"]
+    for path in bad {
+        assert config_test_refused("{\"folders\": [\"$path\"]}", r#""folders""#)
+        assert config_test_refused_key("\"out\": \"$path\"", r#""out""#)
+        assert config_test_refused("{\"folders\": [{\"path\": \"$path\"}]}", r#""path""#)
+    }
+    assert config_test_refused(r#"{"folders": [{"path": "a", "at": "../x"}]}"#, r#""at""#)
+    assert config_test_refused(r#"{"folders": [{"path": "a", "at": "/x"}]}"#, r#""at""#)
+}
+
+test "config: namespaces" {
+    let malformed: Vec<str> = ["", "A", "1a", "_a", "a-b", "a..b", "a.", "é"]
+    for name in malformed {
+        assert config_test_refused_key("\"namespace\": \"$name\"", r#""namespace""#)
+    }
+    let taken: Vec<str> = ["std", "blood.x", "compiler", "bag", "bag_http.x"]
+    for name in taken {
+        assert config_test_refused_key("\"namespace\": \"$name\"", "which is taken")
+    }
+    let keywords: Vec<str> = ["fn", "a.match", "is", "a.test.b", "region"]
+    for name in keywords {
+        assert config_test_refused_key("\"namespace\": \"$name\"", "keyword")
+    }
+}
+
+test "config: the output folder and the embedded folders don't overlap" {
+    assert config_test_refused(r#"{"folders": ["a"], "out": "a"}"#, r#""out""#)
+    assert config_test_refused(r#"{"folders": ["a"], "out": "a/gen"}"#, r#""out""#)
+    assert config_test_refused(r#"{"folders": ["b", "gen/a"], "out": "gen"}"#, r#""out""#)
+    assert config_test_refused(r#"{"folders": ["."], "out": "."}"#, r#""out""#)
+    assert config_test_refused(r#"{"folders": ["embedded"]}"#, r#""out""#)
+    assert config_test_fault(r#"{"folders": ["."], "out": "gen"}"#) == ""
+    assert config_test_fault(r#"{"folders": ["a"], "out": "ab"}"#) == ""
+}
+
+test "config: max_total_mb" {
+    let bad: Vec<str> = ["0", "4097", "-1", "1.5", "1e2", "\"5\"", "99999999999999999999"]
+    for n in bad {
+        assert config_test_refused_key("\"max_total_mb\": $n", r#""max_total_mb""#)
+    }
+    assert Config.parse(r#"{"folders": ["a"], "max_total_mb": 1}"#)?.max_total == 1_048_576
+}
+
+test "config: value names" {
+    let bad: Vec<str> = ["", "A", "1a", "_a", "a-b"]
+    for name in bad {
+        assert config_test_refused_key("\"values\": {\"$name\": \"\"}", r#""values""#)
+    }
+}
+
+test "config: starter text" {
+    let want = "{\n  \"folders\": [\"assets\"],\n  \"include\": [\"**\"],\n  \"exclude\": [],\n  \"compress\": false\n}\n"
+    assert Config.starter("assets")? == want
+}
+
+test "config: starter round trips" {
+    let folders: Vec<str> = ["assets", "web/dist", "my \"fïles\" 世界"]
+    for folder in folders {
+        let c = Config.parse(Config.starter(folder)?)?
+        assert c.folders.len() == 1
+        assert c.folders[0].path == folder
+    }
+}
+
+/// Whether `folder` is refused by `Config.starter`.
+priv fn config_test_no_starter(folder: str) -> bool {
+    try {
+        let _ = Config.starter(folder)?
+        false
+    } catch {
+        Fault { .. } => true,
+    }
+}
+
+test "config: starter refuses what can't be read back" {
+    assert config_test_no_starter("")
+    assert config_test_no_starter("/a")
+    assert config_test_no_starter("../a")
+    assert config_test_no_starter("embedded")
+    assert config_test_no_starter("embedded/assets")
+}
+
+test "config: matches" {
+    let yes: Vec<(str, str)> = [
+        ("**/*.png", "a.png"),
+        ("**/*.png", "x/y/a.png"),
+        ("css/**", "css/a.css"),
+        ("css/**", "css/x/y.css"),
+        ("css/", "css/x/y.css"),
+        ("a/**/b", "a/b"),
+        ("a/**/b", "a/x/y/b"),
+        ("a/**/b/**/c", "a/b/b/x/c"),
+        ("*.map", "js/app.js.map"),
+        ("a?c", "abc"),
+        ("a?c", "x/aéc"),
+        ("css/*.css", "css/a.css"),
+        ("**", ""),
+        ("**", "a/b"),
+        ("*", ""),
+        ("[a].{b}", "[a].{b}"),
+    ]
+    for case in yes {
+        assert matches(case.0, case.1)
+    }
+    let no: Vec<(str, str)> = [
+        ("**/*.png", "a.jpg"),
+        ("css/**", "js/a.css"),
+        ("css/**", "x/css/a.css"),
+        ("css/*.css", "css/x/a.css"),
+        ("a/**/b", "a/x/c"),
+        ("a?c", "a/c"),
+        ("a*c", "a/c"),
+        ("a?c", "ac"),
+        ("*.MAP", "a.map"),
+        ("a", ""),
+        ("", "a"),
+    ]
+    for case in no {
+        assert !matches(case.0, case.1)
+    }
+}
+
+@timeout(ms: 5000)
+test "config: matches does not take exponential time" {
+    let name = ""
+    for _ in 0..200 { name.push("a") }
+    assert !matches("a*a*a*a*a*a*a*b", name)
+    let deep = ""
+    for _ in 0..200 { deep.push("a/") }
+    assert !matches("**/a/**/a/**/a/**/a/**/a/**/b", deep)
+}

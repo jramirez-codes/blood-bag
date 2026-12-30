@@ -1,7 +1,369 @@
 namespace blood_bag
 
 /// Reads `blood-bag.json`.
-pub fn Config.parse(_text: str) -> Config fails { Fault } { fail Fault.new("not written yet") }
+pub fn Config.parse(text: str) -> Config fails { Fault } {
+    // The whole document is checked first, so that a syntax error is reported with its place.
+    let probe = std.json.Cursor.new(text)
+    try {
+        probe.skip_value()?
+    } catch {
+        e => fail config_fault("invalid JSON: ${e.format_in(text)}")
+    }
+    if !probe.at_end() {
+        let at = probe.offset()
+        // The place of the first byte that is too much, not of the space before it.
+        while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '\t' || text.byte(at) == '\r' || text.byte(at) == '\n') { at += 1 }
+        let extra = std.json.Bad { at, field: .None, expected: "end of input", found: .Other }
+        fail config_fault("invalid JSON: ${extra.format_in(text)}")
+    }
+    try {
+        config_read(text)?
+    } catch {
+        std.json.Bad { .. } => fail config_fault("invalid JSON"),
+        Fault { message } => fail Fault.new(message.clone()),
+    }
+}
 
 /// The text of the config that `blood-bag init FOLDER` writes.
-pub fn Config.starter(_folder: str) -> str fails { Fault } { fail Fault.new("not written yet") }
+pub fn Config.starter(folder: str) -> str fails { Fault } {
+    let path = config_path("\"folders\"", folder, false)?
+    let quoted = std.json.encode(path)
+    let text = "{\n  \"folders\": [$quoted],\n  \"include\": [\"**\"],\n  \"exclude\": [],\n  \"compress\": false\n}\n"
+    // Refuses a folder that the defaults can't be used with, such as `embedded`.
+    let _ = Config.parse(text)?
+    text
+}
+
+/// Whether `path` matches `pattern`: `*` and `?` stay within one part, `**` as a whole part is
+/// any number of parts, and a pattern without `/` matches the file name at any depth.
+pub fn matches(pattern: str, path: str) -> bool {
+    let full = pattern.clone()
+    if full.ends_with("/") { full.push("**") }
+    let parts = path.split("/")
+    if !full.contains("/") {
+        let name = ""
+        for part in parts { name = part.clone() }
+        return full == "**" || config_match_part(full, name)
+    }
+    config_match_parts(full.split("/"), parts)
+}
+
+/// Two pointers that go back only to the last `**`, so the time is at most the product of the lengths.
+priv fn config_match_parts(pattern: Vec<str>, path: Vec<str>) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    let deep = false
+    let star: u64 = 0
+    let mark: u64 = 0
+    while i < path.len() {
+        if j < pattern.len() && pattern[j] == "**" {
+            deep = true
+            star = j
+            mark = i
+            j += 1
+        } else if j < pattern.len() && config_match_part(pattern[j], path[i]) {
+            i += 1
+            j += 1
+        } else if deep {
+            j = star + 1
+            mark += 1
+            i = mark
+        } else {
+            return false
+        }
+    }
+    while j < pattern.len() && pattern[j] == "**" { j += 1 }
+    j == pattern.len()
+}
+
+/// The same method on the characters of one part, for `*` and `?`.
+priv fn config_match_part(pattern: str, name: str) -> bool {
+    let p = config_chars(pattern)
+    let n = config_chars(name)
+    let i: u64 = 0
+    let j: u64 = 0
+    let any = false
+    let star: u64 = 0
+    let mark: u64 = 0
+    while i < n.len() {
+        if j < p.len() && p[j] == '*' {
+            any = true
+            star = j
+            mark = i
+            j += 1
+        } else if j < p.len() && (p[j] == '?' || p[j] == n[i]) {
+            i += 1
+            j += 1
+        } else if any {
+            j = star + 1
+            mark += 1
+            i = mark
+        } else {
+            return false
+        }
+    }
+    while j < p.len() && p[j] == '*' { j += 1 }
+    j == p.len()
+}
+
+priv fn config_chars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let code: u32 = c
+        out.push(code)
+    }
+    out
+}
+
+priv fn config_fault(what: str) -> Fault { Fault.new("blood-bag.json: $what") }
+
+priv fn config_read(text: str) -> Config fails { Fault, std.json.Bad } {
+    let top = std.json.Cursor.new(text)
+    if !(top.kind()? is .Object) { fail config_fault("the file must hold one JSON object") }
+
+    let folders: Vec<Folder> = []
+    let include: Vec<str> = ["**"]
+    let exclude: Vec<str> = []
+    let hidden = false
+    let compress = false
+    let dev = false
+    let ns: Option<str> = .None
+    let out: Option<str> = .None
+    let max_mb: u64 = 64
+    let values: Vec<Value> = []
+    let seen: Vec<str> = []
+
+    while top.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        if seen.contains(key) { fail config_fault("key ${shown(key)} is given twice") }
+        seen.push(key.clone())
+        match key {
+            "folders" => { folders = config_folders(f.value)? }
+            "include" => { include = config_strings(f.value, key)? }
+            "exclude" => { exclude = config_strings(f.value, key)? }
+            "hidden" => { hidden = config_bool(f.value, key)? }
+            "compress" => { compress = config_bool(f.value, key)? }
+            "dev" => { dev = config_bool(f.value, key)? }
+            "namespace" => { ns = .Some(config_str(f.value, "\"namespace\"")?) }
+            "out" => {
+                let path = config_path("\"out\"", config_str(f.value, "\"out\"")?, false)?
+                if path == "." { fail config_fault("\"out\" must be a folder of its own, not \".\"") }
+                out = .Some(path)
+            }
+            "max_total_mb" => { max_mb = config_max_mb(f.value)? }
+            "values" => { values = config_values(f.value)? }
+            _ => fail config_fault("unknown key ${shown(key)}")
+        }
+    }
+
+    if folders.is_empty() { fail config_fault("\"folders\" is required and must name at least one folder") }
+    let name = match ns {
+        .Some(given) => config_namespace(given)?
+        .None => config_default_namespace(folders[0].path)
+    }
+    let output = match out {
+        .Some(given) => given.clone()
+        .None => "embedded/${name.replace(".", "_")}"
+    }
+    for folder in folders {
+        let p = folder.path.clone()
+        if output == p || (p != "." && (output.starts_with("$p/") || p.starts_with("$output/"))) {
+            fail config_fault("\"out\" ${shown(output)} must not be, hold or be inside the embedded folder ${shown(p)}")
+        }
+    }
+
+    Config {
+        folders,
+        include,
+        exclude,
+        hidden,
+        ns: name,
+        out: output,
+        compress,
+        dev,
+        max_total: max_mb * 1_048_576,
+        values,
+    }
+}
+
+priv fn config_str(v: std.json.Cursor, label: str) -> str fails { Fault, std.json.Bad } {
+    if !(v.kind()? is .Str) { fail config_fault("$label must be a string") }
+    v.as_str()?
+}
+
+priv fn config_bool(v: std.json.Cursor, key: str) -> bool fails { Fault, std.json.Bad } {
+    if !(v.kind()? is .Bool) { fail config_fault("\"$key\" must be true or false") }
+    v.as_bool()?
+}
+
+priv fn config_strings(v: std.json.Cursor, key: str) -> Vec<str> fails { Fault, std.json.Bad } {
+    if !(v.kind()? is .Array) { fail config_fault("\"$key\" must be an array of strings") }
+    let items = v
+    let out: Vec<str> = []
+    while items.next_elem()? is .Some(item) {
+        if !(item.kind()? is .Str) { fail config_fault("\"$key\" must be an array of strings") }
+        out.push(item.as_str()?)
+    }
+    out
+}
+
+priv fn config_folders(v: std.json.Cursor) -> Vec<Folder> fails { Fault, std.json.Bad } {
+    if !(v.kind()? is .Array) { fail config_fault("\"folders\" must be an array") }
+    let items = v
+    let out: Vec<Folder> = []
+    while items.next_elem()? is .Some(item) {
+        match item.kind()? {
+            .Str => out.push(Folder { path: config_path("\"folders\"", item.as_str()?, false)? })
+            .Object => out.push(config_folder(item)?)
+            _ => fail config_fault("\"folders\" must hold strings or objects with \"path\" and \"at\"")
+        }
+    }
+    if out.is_empty() { fail config_fault("\"folders\" must name at least one folder") }
+    out
+}
+
+priv fn config_folder(v: std.json.Cursor) -> Folder fails { Fault, std.json.Bad } {
+    let fields = v
+    let path = ""
+    let at = ""
+    let seen: Vec<str> = []
+    while fields.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        if seen.contains(key) { fail config_fault("\"folders\": key ${shown(key)} is given twice") }
+        seen.push(key.clone())
+        match key {
+            "path" => {
+                let label = "\"folders\": \"path\""
+                path = config_path(label, config_str(f.value, label)?, false)?
+            }
+            "at" => {
+                let label = "\"folders\": \"at\""
+                at = config_path(label, config_str(f.value, label)?, true)?
+            }
+            _ => fail config_fault("\"folders\": unknown key ${shown(key)}")
+        }
+    }
+    // A path that is given is never empty.
+    if path.is_empty() { fail config_fault("\"folders\": an object needs a \"path\"") }
+    if !at.is_empty() { at.push("/") }
+    Folder { path, at }
+}
+
+/// A relative path with `/`, without `.` parts or a trailing `/`. What is left of `.` is `.`, or
+/// nothing where `may_be_empty`.
+priv fn config_path(label: str, raw: str, may_be_empty: bool) -> str fails { Fault } {
+    if raw.is_empty() {
+        if may_be_empty { return "" }
+        fail config_fault("$label must not be empty")
+    }
+    if raw.contains("\\") { fail config_fault("$label ${shown(raw)} must use \"/\", not a backslash") }
+    if raw.contains("\0") { fail config_fault("$label ${shown(raw)} must not hold a NUL") }
+    if raw.starts_with("/") { fail config_fault("$label ${shown(raw)} must be relative, not absolute") }
+    let parts = raw.split("/")
+    if raw.ends_with("/") { parts.truncate(parts.len() - 1) }
+    let out = ""
+    for part in parts {
+        if part.is_empty() || part == ".." {
+            fail config_fault("$label ${shown(raw)} must not have an empty part or \"..\"")
+        }
+        if part == "." { continue }
+        if !out.is_empty() { out.push("/") }
+        out.push(part)
+    }
+    if out.is_empty() && !may_be_empty { return "." }
+    out
+}
+
+priv fn config_max_mb(v: std.json.Cursor) -> u64 fails { Fault, std.json.Bad } {
+    let wrong = "\"max_total_mb\" must be a whole number from 1 to 4096"
+    if !(v.kind()? is .Number) { fail config_fault(wrong) }
+    let n = v.as_u64() ?? 0
+    if n < 1 || n > 4096 { fail config_fault(wrong) }
+    n
+}
+
+priv fn config_values(v: std.json.Cursor) -> Vec<Value> fails { Fault, std.json.Bad } {
+    if !(v.kind()? is .Object) { fail config_fault("\"values\" must be an object of strings") }
+    let fields = v
+    let out: Vec<Value> = []
+    let seen: std.Set<str> = []
+    while fields.next_field()? is .Some(f) {
+        let name = f.key_str()?
+        if !config_is_name(name) {
+            fail config_fault("\"values\": the name ${shown(name)} must be [a-z][a-z0-9_]*")
+        }
+        if !seen.insert(name.clone()) { fail config_fault("\"values\": ${shown(name)} is given twice") }
+        let text = config_str(f.value, "\"values\": ${shown(name)}")?
+        out.push(Value { name, text })
+    }
+    out.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    out
+}
+
+/// Whether `s` is `[a-z][a-z0-9_]*`.
+priv fn config_is_name(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let letter = b >= 'a' && b <= 'z'
+        if !letter && (i == 0 || !(b == '_' || (b >= '0' && b <= '9'))) { return false }
+    }
+    !s.is_empty()
+}
+
+priv fn config_namespace(given: str) -> str fails { Fault } {
+    let first = true
+    for part in given.split(".") {
+        if !config_is_name(part) {
+            fail config_fault("\"namespace\" ${shown(given)} must be parts of [a-z][a-z0-9_]* joined by \".\"")
+        }
+        if config_is_keyword(part) {
+            fail config_fault("\"namespace\" ${shown(given)} holds the Blood keyword ${shown(part)}")
+        }
+        if first && config_is_reserved(part) {
+            fail config_fault("\"namespace\" ${shown(given)} must not start with ${shown(part)}, which is taken")
+        }
+        first = false
+    }
+    given.clone()
+}
+
+/// The last part of `path` as an identifier.
+priv fn config_default_namespace(path: str) -> str {
+    let last = ""
+    for part in path.split("/") { last = part.clone() }
+    let id = ""
+    let named = false
+    for c in std.text.ascii_lower_str(last).chars() {
+        let code: u32 = c
+        let letter = code >= 'a' && code <= 'z'
+        let digit = code >= '0' && code <= '9'
+        if letter || digit {
+            if digit && id.is_empty() { id.push("_") }
+            id.push_char(c)
+            named = true
+        } else {
+            id.push("_")
+        }
+    }
+    if !named { return "assets" }
+    if config_is_keyword(id) || config_is_reserved(id) { id.push("_files") }
+    id
+}
+
+/// The words that Blood 0.0.28 doesn't compile as a part of a namespace. `is` is accepted in a
+/// declaration but breaks a `match` arm that starts with it, as the generated `at` has.
+priv fn config_is_keyword(word: str) -> bool {
+    match word {
+        "break" | "const" | "continue" | "else" | "ensures" | "enum" | "false" | "fn" | "for" | "if" => true
+        "is" | "let" | "loop" | "match" | "move" | "mut" | "namespace" | "priv" | "recur" | "region" => true
+        "requires" | "return" | "self" | "struct" | "test" | "true" | "while" => true
+        _ => false
+    }
+}
+
+priv fn config_is_reserved(word: str) -> bool {
+    match word {
+        "std" | "blood" | "compiler" | "bag" | "bag_http" => true
+        _ => false
+    }
+}

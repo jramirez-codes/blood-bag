@@ -1,0 +1,36 @@
+# blood-bag
+
+A Blood library, and the command that generates code for it, which embed files into a program's binary: what `include_bytes!` and
+`rust-embed` do in Rust and `//go:embed` in Go. Blood has nothing built in (anomalyco/blood#1547) and runs no package code during a build, so
+`blood-bag` writes ordinary `.blood` source that users commit or generate before `blood build`.
+
+## Layout
+- `bag/`: the library users depend on. `caps: []`, no FFI, no dependencies but std. It must stay that small.
+- `cli/`: package `blood_bag`, the `blood-bag` command. Caps: Fs, Env, Stdio. Never Net or Process.
+- Anything needing `http` is a member of its own, so that nobody pays for it who doesn't serve files.
+
+## Measured on Blood 0.0.28 (x86_64 Linux)
+- `const X: [u8; N] = b"..."` works up to 1,048,576 bytes; above that: `invalid_const_expression`. `const X: [u8] = ...` is refused.
+- A `.blood` file over 16 MiB is refused. A random byte costs about 2.9 bytes of source, so split over several files well before that.
+- `const T: str = r###"..."###` takes megabytes (4 MB built in 0.5 s). It is verbatim: `$`, `{`, `\` need no escape. Pick more `#` than the text holds.
+- A function can't return a `[u8]` view of a constant (`view_escapes`), but it can return a `str` constant, pass `X[..]` to a closure, or copy into a `Vec<u8>`.
+- 1 MB of random bytes: 1.4 s for a release build. 4 MB in four chunks: 3.4 s. The binary grows by the size of the data.
+Measure again before relying on anything else, and write what you find here.
+
+## Rules for the code
+- Written in Blood. The exceptions are `dev/` and the YAML of CI.
+- Pre-alpha language that you weren't trained on: before writing any, read `dev/blood --sh 'cat /opt/blood/share/skill/SKILL.md'`, then
+  `references/language.md` and `references/traps.md` beside it, and the topics of `dev/blood guide` you need (packages, testing, effects). Look up
+  signatures in `std.sig` and `pkg.sig` there. Never guess an API. `~/Documents/blood-projects/blood-transfuse/src` is working code to learn from: read only.
+- Blood and Clang aren't installed on this machine and must not be. `dev/blood` runs them in Docker, pinned to 0.0.28.
+- Use std before writing helpers: `std.compress`, `std.mime`, `std.hash.blake3`, `std.path`, `std.sys.Fs.write_atomic`. No community packages.
+- The same input gives the same output, byte for byte, on every machine: sorted by path, no times, no absolute paths, LF only.
+- File names and contents are untrusted: a name or text must never be able to break out of a literal, a comment or an identifier in the generated code.
+- Never trap on input. Generated code must pass `blood check` and `blood lint` in the user's project.
+- Reach files and output through services, so that tests can use `std.sys.MemFs`. Tests need no network.
+- Before a commit, all of these pass: `dev/blood check`, `dev/blood lint`, `dev/blood test`, `dev/blood build blood_bag.main --release -o blood-bag`.
+  This machine is shared: at most three Docker runs at a time per agent.
+
+## Never
+- Make the repository public, tag a release, or post anywhere but in this repository.
+- Write into other repositories.

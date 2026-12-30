@@ -1,0 +1,13 @@
+namespace blood_bag
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--version" {
+            std.sys.Stdio.write_out("blood-bag 0.1.0\n")?
+            return 0
+        }
+        std.sys.Stdio.eprintln("usage: blood-bag --version")
+        2
+    }
+}

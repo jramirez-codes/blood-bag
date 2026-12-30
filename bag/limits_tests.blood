@@ -1,0 +1,8 @@
+namespace bag
+
+test "limits: a file is split at 1 MiB" {
+    assert chunk_count(0) == 0
+    assert chunk_count(1) == 1
+    assert chunk_count(MAX_CHUNK) == 1
+    assert chunk_count(MAX_CHUNK + 1) == 2
+}

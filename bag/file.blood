@@ -41,6 +41,12 @@ pub struct File {
     pub is_text: bool
     /// Whether `body` holds the contents compressed with gzip.
     pub gzip: bool = false
+    /// Whether each chunk of a `gzip` body in `Chunks` is a gzip member of its own: chunk `i` unpacks to the
+    /// bytes from `i * MAX_CHUNK`, `MAX_CHUNK` of them but for the last chunk. If not, the chunks are one gzip
+    /// stream cut anywhere.
+    pub pieces: bool = false
+    /// The length of the contents as stored. 0 if it isn't known: count it with `each_stored`.
+    pub stored_len: u64 = 0
     /// The contents as stored. Use `text`, `bytes` or `each_chunk`, which unpack them.
     pub body: Body
 }

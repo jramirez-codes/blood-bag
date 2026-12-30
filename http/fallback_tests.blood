@@ -1,0 +1,245 @@
+namespace bag_http
+
+const FALLBACK_TEST_INDEX: str = "<!doctype html><p>app</p>"
+const FALLBACK_TEST_404: str = "<!doctype html><p>gone</p>"
+
+priv fn fallback_test_packed(path: str) -> bag.File {
+    let file = respond_test_file(path, std.bytes.of_str(RESPOND_CSS))
+    file.gzip = true
+    file.body = .Owned(std.compress.gzip.compress(std.bytes.of_str(RESPOND_CSS)))
+    file
+}
+
+layer FallbackTestFiles: bag.Files {
+    fn file(path: str) -> bag.File fails { bag.Error } {
+        match path {
+            "index.html" => respond_test_file(path, std.bytes.of_str(FALLBACK_TEST_INDEX)),
+            "404.html" => respond_test_file(path, std.bytes.of_str(FALLBACK_TEST_404)),
+            "docs/index.html" => respond_test_file(path, std.bytes.of_str("docs")),
+            "style.css" => respond_test_gzip(),
+            "packed.html" => fallback_test_packed(path),
+            "broken" => fail bag.Error.Unreadable { path: path.clone() },
+            "bad/index.html" => fail bag.Error.Unreadable { path: path.clone() },
+            _ => fail bag.Error.NotFound { path: path.clone() },
+        }
+    }
+
+    fn files() -> Vec<bag.File> { [] }
+}
+
+layer FallbackTestApp(move options: Options): http.App needs { bag.Files } {
+    fn routes(mut b: http.RouterBuilder) {}
+    fn handle(mut req: http.Request) -> http.Response { respond(req, options) }
+}
+
+priv fn fallback_test_call(method: http.Method, target: str, move options: Options, headers: str = "") -> http.Response {
+    provide { FallbackTestFiles, FallbackTestApp(move options) } { http.call(method, target, headers) }
+}
+
+priv fn fallback_test_get(target: str, move options: Options, headers: str = "") -> http.Response {
+    fallback_test_call(http.Method.Get, target, move options, headers)
+}
+
+priv fn fallback_test_head(target: str, move options: Options, headers: str = "") -> http.Response {
+    fallback_test_call(http.Method.Head, target, move options, headers)
+}
+
+priv fn fallback_test_spa() -> Options { Options { fallback: "index.html" } }
+
+priv fn fallback_test_missing() -> Options { Options { not_found: "404.html" } }
+
+priv fn fallback_test_both() -> Options { Options { fallback: "index.html", not_found: "404.html" } }
+
+priv fn fallback_test_etag(text: str) -> str { "\"${respond_hash(text)}\"" }
+
+priv fn fallback_test_gzip_etag(text: str) -> str { "\"${respond_hash(text)}-gzip\"" }
+
+/// Whether `res` is exactly what `http.Response.status(404)` is.
+priv fn fallback_test_plain(res: http.Response) -> bool {
+    let plain = http.Response.status(404)
+    res.status == plain.status && res.content_type == plain.content_type && res.headers == plain.headers
+        && respond_text(res) == respond_text(plain)
+}
+
+/// Whether `res` is a 404 with the `not_found` page as its body.
+priv fn fallback_test_page(res: http.Response) -> bool {
+    res.status == 404 && respond_text(res) == FALLBACK_TEST_404 && respond_has(res, "Content-Type", "text/html; charset=utf-8")
+}
+
+test "with both options off an unknown path is a plain 404" {
+    assert fallback_test_plain(fallback_test_get("/users/7", Options {}))
+    assert fallback_test_plain(fallback_test_head("/users/7", Options {}))
+}
+
+test "the fallback answers unknown paths with 200, and also the root without an index" {
+    for target in ["/users/7", "/users/", "/v1.2/users"] {
+        let res = fallback_test_get(target, fallback_test_spa())
+        assert res.status == 200
+        assert respond_text(res) == FALLBACK_TEST_INDEX
+        assert respond_has(res, "Content-Type", "text/html; charset=utf-8")
+        assert respond_has(res, "ETag", fallback_test_etag(FALLBACK_TEST_INDEX))
+    }
+    let root = fallback_test_get("/", Options { index: "", fallback: "index.html" })
+    assert root.status == 200
+    assert respond_text(root) == FALLBACK_TEST_INDEX
+}
+
+test "HEAD of the fallback has the headers and length of GET and no body" {
+    let got = fallback_test_get("/users/7", fallback_test_spa())
+    let res = fallback_test_head("/users/7", fallback_test_spa())
+    assert res.status == 200
+    assert res.body.as_bytes().len() == 0
+    assert res.content_type == got.content_type
+    assert res.headers == got.headers
+    assert res.body.len() == got.body.len()
+}
+
+test "the fallback doesn't hide missing files" {
+    for target in ["/app.js", "/js/app.js", "/app%2Ejs", "/.env"] {
+        assert fallback_test_plain(fallback_test_get(target, fallback_test_spa()))
+    }
+}
+
+test "with a fallback an embedded file is itself and a folder still redirects" {
+    let file = fallback_test_get("/404.html", fallback_test_spa())
+    assert file.status == 200
+    assert respond_text(file) == FALLBACK_TEST_404
+    let folder = fallback_test_get("/docs", fallback_test_spa())
+    assert folder.status == 301
+    assert respond_has(folder, "Location", "/docs/")
+}
+
+test "the fallback doesn't answer malformed paths or paths outside the prefix" {
+    // `http.call` takes a `str`, so invalid UTF-8 can only be sent percent-encoded.
+    for target in ["/a%00b", "/%ff"] {
+        assert fallback_test_plain(fallback_test_get(target, fallback_test_spa()))
+    }
+    // `http` answers a bad escape itself, before `respond` runs.
+    assert fallback_test_get("/%zz", fallback_test_spa()).status == 400
+    assert fallback_test_plain(fallback_test_get("/users", Options { prefix: "/static/", fallback: "index.html" }))
+    let inside = fallback_test_get("/static/users", Options { prefix: "/static/", fallback: "index.html" })
+    assert inside.status == 200
+    assert respond_text(inside) == FALLBACK_TEST_INDEX
+}
+
+test "the fallback is never cached as immutable" {
+    let v = respond_hash(FALLBACK_TEST_INDEX)
+    let plain = fallback_test_get("/users?v=$v", fallback_test_spa())
+    assert plain.status == 200
+    assert respond_has(plain, "Cache-Control", "no-cache")
+    let custom = fallback_test_get("/users?v=$v", Options { fallback: "index.html", cache_control: "max-age=60" })
+    assert respond_has(custom, "Cache-Control", "max-age=60")
+    let none = fallback_test_get("/users?v=$v", Options { fallback: "index.html", cache_control: "" })
+    assert none.status == 200
+    assert respond_lacks(none, "Cache-Control")
+    let own = fallback_test_get("/index.html?v=$v", fallback_test_spa())
+    assert respond_has(own, "Cache-Control", RESPOND_IMMUTABLE)
+}
+
+test "the fallback answers If-None-Match with 304" {
+    let tag = "If-None-Match: ${fallback_test_etag(FALLBACK_TEST_INDEX)}\r\n"
+    for target in ["/users", "/users?v=${respond_hash(FALLBACK_TEST_INDEX)}"] {
+        let res = fallback_test_get(target, fallback_test_spa(), tag)
+        assert res.status == 304
+        assert respond_has(res, "Cache-Control", "no-cache")
+    }
+}
+
+test "a gzip fallback is sent compressed only to those who accept it" {
+    let packed = fallback_test_get("/users", Options { fallback: "packed.html" }, "Accept-Encoding: gzip\r\n")
+    assert packed.status == 200
+    assert packed.body.as_bytes() == std.compress.gzip.compress(std.bytes.of_str(RESPOND_CSS)).view_of()
+    assert respond_has(packed, "Content-Encoding", "gzip")
+    assert respond_has(packed, "Vary", "Accept-Encoding")
+    assert respond_has(packed, "ETag", fallback_test_gzip_etag(RESPOND_CSS))
+    let plain = fallback_test_get("/users", Options { fallback: "packed.html" })
+    assert plain.status == 200
+    assert respond_text(plain) == RESPOND_CSS
+    assert respond_lacks(plain, "Content-Encoding")
+    assert respond_has(plain, "Vary", "Accept-Encoding")
+    assert respond_has(plain, "ETag", fallback_test_etag(RESPOND_CSS))
+}
+
+test "the not_found page is the body of every 404" {
+    for target in ["/users/7", "/a%00b", "/%ff"] {
+        assert fallback_test_page(fallback_test_get(target, fallback_test_missing()))
+    }
+    // `http` answers a bad escape itself, before `respond` runs.
+    assert fallback_test_get("/%zz", fallback_test_missing()).status == 400
+    assert fallback_test_page(fallback_test_get("/users", Options { prefix: "/static/", not_found: "404.html" }))
+    let got = fallback_test_get("/users/7", fallback_test_missing())
+    let res = fallback_test_head("/users/7", fallback_test_missing())
+    assert res.status == 404
+    assert res.body.as_bytes().len() == 0
+    assert res.content_type == got.content_type
+    assert res.headers == got.headers
+    assert res.body.len() == got.body.len()
+}
+
+test "the not_found page is always a whole 404" {
+    let conditions = [
+        "If-None-Match: *\r\n",
+        "If-None-Match: ${fallback_test_etag(FALLBACK_TEST_404)}\r\n",
+        "If-Match: \"x\"\r\n",
+        "Range: bytes=0-1\r\n",
+        "Range: bytes=9999-\r\n",
+    ]
+    for headers in conditions {
+        let res = fallback_test_get("/nope", fallback_test_missing(), headers)
+        assert fallback_test_page(res)
+        assert respond_lacks(res, "ETag")
+        assert respond_lacks(res, "Accept-Ranges")
+        assert respond_lacks(res, "Content-Range")
+    }
+    let versioned = fallback_test_get("/nope?v=${respond_hash(FALLBACK_TEST_404)}", fallback_test_missing())
+    assert fallback_test_page(versioned)
+    assert respond_has(versioned, "Cache-Control", "no-cache")
+}
+
+test "a gzip not_found page is sent compressed only to those who accept it" {
+    let stored = std.compress.gzip.compress(std.bytes.of_str(RESPOND_CSS))
+    for headers in ["Accept-Encoding: gzip\r\n", "Accept-Encoding: gzip\r\nRange: bytes=0-1\r\n"] {
+        let packed = fallback_test_get("/nope", Options { not_found: "packed.html" }, headers)
+        assert packed.status == 404
+        assert packed.body.as_bytes() == stored.view_of()
+        assert respond_has(packed, "Content-Encoding", "gzip")
+        assert respond_has(packed, "Vary", "Accept-Encoding")
+        assert respond_lacks(packed, "ETag")
+    }
+    let plain = fallback_test_get("/nope", Options { not_found: "packed.html" })
+    assert plain.status == 404
+    assert respond_text(plain) == RESPOND_CSS
+    assert respond_lacks(plain, "Content-Encoding")
+    assert respond_has(plain, "Vary", "Accept-Encoding")
+}
+
+test "an option that names a file that isn't embedded gives a plain 404" {
+    assert fallback_test_plain(fallback_test_get("/users", Options { fallback: "no.html" }))
+    assert fallback_test_plain(fallback_test_get("/users", Options { not_found: "no.html" }))
+    assert fallback_test_plain(fallback_test_get("/users", Options { fallback: "no.html", not_found: "no.html" }))
+}
+
+test "a page that can't be read is a 500 as fallback and a plain 404 as not_found" {
+    assert fallback_test_get("/users", Options { fallback: "broken" }).status == 500
+    assert fallback_test_plain(fallback_test_get("/users", Options { not_found: "broken" }))
+}
+
+test "a folder whose index can't be read stays a 500 with both options" {
+    assert fallback_test_get("/bad", fallback_test_both()).status == 500
+}
+
+test "with both options each path gets its own answer" {
+    let route = fallback_test_get("/users/7", fallback_test_both())
+    assert route.status == 200
+    assert respond_text(route) == FALLBACK_TEST_INDEX
+    assert fallback_test_page(fallback_test_get("/app.js", fallback_test_both()))
+    // `http` answers a bad escape itself, before `respond` runs.
+    assert fallback_test_get("/%zz", fallback_test_both()).status == 400
+    assert fallback_test_page(fallback_test_get("/%ff", fallback_test_both()))
+    assert fallback_test_get("/docs", fallback_test_both()).status == 301
+    assert fallback_test_page(fallback_test_get("/users/7", Options { fallback: "no.html", not_found: "404.html" }))
+}
+
+test "POST is still refused with both options" {
+    assert fallback_test_call(http.Method.Post, "/users", fallback_test_both()).status == 405
+}

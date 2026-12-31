@@ -125,7 +125,7 @@ priv fn config_read(text: str) -> Config fails { Fault, std.json.Bad } {
     let include: Vec<str> = ["**"]
     let exclude: Vec<str> = []
     let hidden = false
-    let compress = false
+    let compress: Vec<str> = []
     let dev = false
     let dev_out = ""
     let ns: Option<str> = .None
@@ -143,7 +143,7 @@ priv fn config_read(text: str) -> Config fails { Fault, std.json.Bad } {
             "include" => { include = config_strings(f.value, key)? }
             "exclude" => { exclude = config_strings(f.value, key)? }
             "hidden" => { hidden = config_bool(f.value, key)? }
-            "compress" => { compress = config_bool(f.value, key)? }
+            "compress" => { compress = config_compress(f.value)? }
             "dev" => {
                 match f.value.kind()? {
                     .Bool => { dev = f.value.as_bool()? }
@@ -235,6 +235,14 @@ priv fn config_strings(v: std.json.Cursor, key: str) -> Vec<str> fails { Fault, 
         out.push(item.as_str()?)
     }
     out
+}
+
+priv fn config_compress(v: std.json.Cursor) -> Vec<str> fails { Fault, std.json.Bad } {
+    match v.kind()? {
+        .Bool => if v.as_bool()? { ["**"] } else { [] }
+        .Array => config_strings(v, "compress")?
+        _ => fail config_fault("\"compress\" must be true, false or an array of strings")
+    }
 }
 
 priv fn config_folders(v: std.json.Cursor) -> Vec<Folder> fails { Fault, std.json.Bad } {

@@ -973,3 +973,53 @@ test "list counts every piece of a compressed file" {
         assert out.ends_with("2 files, 1048591 bytes, ${stored + 6} bytes stored\n")
     }
 }
+
+test "list marks only the compressed files that the patterns match" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let page = ""
+        for _ in 0..1000 { page.push("<p>hi</p>\n") }
+        command_test_project(r#"{"folders": ["assets"], "compress": ["*.html"]}"#, page, "")?
+        std.sys.write_text("/p/assets/page.html", page)?
+
+        let (status, out, err) = command_test_run(["list"])?
+        assert status == 0 && err == ""
+        let lines = out.lines()
+        assert lines.len() == 3
+        assert lines[0].starts_with("\"a.txt\"") && !lines[0].ends_with("compressed")
+        assert lines[1].starts_with("\"page.html\"") && lines[1].ends_with("  compressed")
+    }
+}
+
+test "check notices a change of the compress patterns" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let page = ""
+        for _ in 0..1000 { page.push("<p>hi</p>\n") }
+        command_test_project(r#"{"folders": ["assets"], "compress": ["*.html"]}"#, "one", "")?
+        std.sys.write_text("/p/assets/page.html", page)?
+        assert command_test_run(["gen"])?.0 == 0
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
+
+        std.sys.write_text("/p/blood-bag.json", r#"{"folders": ["assets"], "compress": ["*.txt"]}"#)?
+        let (status, out, err) = command_test_run(["check"])?
+        assert status == 1 && err == "run blood-bag gen\n"
+        assert out.lines().contains("out of date: the config or blood-bag itself changed")
+
+        assert command_test_run(["gen"])?.0 == 0
+        assert command_test_run(["check"])? == (0, "up to date\n", "")
+    }
+}
+
+test "gen, check and list refuse a bad compress" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for value in ["1", "[1]"] {
+            command_test_project("{\"folders\": [\"assets\"], \"compress\": $value}", "one", "")?
+            for command in ["gen", "check", "list"] {
+                let (status, out, err) = command_test_run([command.clone()])?
+                assert status == 2 && out == ""
+                assert err.starts_with("blood-bag: ") && err.contains("\"compress\"")
+                assert err.lines().len() == 1
+            }
+            assert !std.sys.Fs.exists("/p/embedded")?
+        }
+    }
+}

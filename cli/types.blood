@@ -51,7 +51,8 @@ pub struct Config {
     pub ns: str
     /// The output folder, relative to the config file.
     pub out: str
-    pub compress: bool = false
+    /// Patterns on the embedded path of the files that may be compressed: `**` for all, none for no file.
+    pub compress: Vec<str> = []
     /// Whether to generate `disk`, for development mode.
     pub dev: bool = false
     /// The folder of its own that `disk` goes to, relative to the config file, or `""` for the output folder.

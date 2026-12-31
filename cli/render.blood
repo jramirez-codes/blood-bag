@@ -157,7 +157,7 @@ priv fn render_entry(
     let len = asset.bytes.len()
     let text = bag.is_text(asset.bytes)
     let packed: Option<Vec<Vec<u8>>> =
-        if config.compress { render_pack(asset.bytes) } else { .None }
+        if render_may_pack(config, asset.path) { render_pack(asset.bytes) } else { .None }
 
     entries.push_str("\n/// `")
     literal_comment(mut entries, asset.path)
@@ -194,6 +194,14 @@ priv fn render_entry(
     }
     entries.push_str("    }\n}\n")
     packed.is_some()
+}
+
+/// Whether the config lets the file with the embedded path `path` be compressed.
+priv fn render_may_pack(config: Config, path: str) -> bool {
+    for pattern in config.compress {
+        if matches(pattern, path) { return true }
+    }
+    false
 }
 
 /// Each `bag.MAX_CHUNK` piece of the contents as a gzip member of its own, if together they save

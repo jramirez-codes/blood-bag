@@ -28,7 +28,7 @@ test "config: defaults" {
     assert c.folders[0].at == ""
     assert c.include == ["**"]
     assert c.exclude.is_empty()
-    assert !c.hidden && !c.compress && !c.dev
+    assert !c.hidden && c.compress.is_empty() && !c.dev
     assert c.ns == "static_files"
     assert c.out == "embedded/static_files"
     assert c.max_total == 64 * 1_048_576
@@ -54,7 +54,7 @@ test "config: every key" {
     assert c.folders[2].path == "."
     assert c.include == ["*.css"]
     assert c.exclude == ["x/**"]
-    assert c.hidden && c.compress && c.dev
+    assert c.hidden && c.compress == ["**"] && c.dev
     assert c.ns == "app.web_2"
     assert c.out == "gen/web"
     assert c.max_total == 4096 * 1_048_576
@@ -123,6 +123,29 @@ test "config: wrong types name the key" {
     assert config_test_refused_key(r#""out": []"#, r#""out""#)
     assert config_test_refused_key(r#""values": []"#, r#""values""#)
     assert config_test_refused_key(r#""values": {"a": 1}"#, r#""values""#)
+}
+
+/// What `compress` reads as when the config gives it as `value`.
+priv fn config_test_compress(value: str) -> Vec<str> fails { Fault } {
+    Config.parse("{\"folders\": [\"assets\"], \"compress\": $value}")?.compress
+}
+
+test "config: compress is true, false or patterns" {
+    assert config_test_compress("true")? == ["**"]
+    assert config_test_compress("false")?.is_empty()
+    assert config_test_compress(r#"["*.js", "web/**"]"#)? == ["*.js", "web/**"]
+    assert config_test_compress("[]")?.is_empty()
+}
+
+test "config: compress refuses other values" {
+    for value in ["1", "null", r#""yes""#, "{}"] {
+        assert config_test_refused_key("\"compress\": $value", r#""compress" must be true, false or an array of strings"#)
+    }
+    for value in [r#"["*.js", 1]"#, "[null]", r#"[["*.js"]]"#, "[true]"] {
+        assert config_test_refused_key("\"compress\": $value", r#""compress" must be an array of strings"#)
+    }
+    assert config_test_refused_key(r#""compress": ["\q"]"#, "invalid JSON")
+    assert config_test_refused_key(r#""compress": true, "compress": []"#, "is given twice")
 }
 
 test "config: folders are required and not empty" {

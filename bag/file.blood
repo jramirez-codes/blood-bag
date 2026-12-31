@@ -166,12 +166,13 @@ pub fn File.each_chunk(f: File, sink: [u8] -> ()) fails { Error } {
 
 /// Calls `visit(i, lo, hi)` for each of `count` chunks that holds some of the bytes from `from` up to
 /// `to`: those are `lo..hi` of chunk `i`, where `hi` can be past the end of the last chunk.
-priv fn each_touched(count: u64, from: u64, to: u64, visit: (u64, u64, u64) -> ()) {
+/// Stops when `visit` returns false.
+priv fn each_touched(count: u64, from: u64, to: u64, visit: (u64, u64, u64) -> bool) {
     if from >= to { return }
     let end = std.num.min((to - 1) / MAX_CHUNK + 1, count)
     for i in from / MAX_CHUNK..end {
         let at = i * MAX_CHUNK
-        visit(i, std.num.max(from, at) - at, std.num.min(to - at, MAX_CHUNK))
+        if !visit(i, std.num.max(from, at) - at, std.num.min(to - at, MAX_CHUNK)) { return }
     }
 }
 
@@ -189,25 +190,24 @@ priv fn each_piece(
     if count != pieces { fail Error.Corrupt { path: f.path.clone() } }
     let bad = false
     each_touched(count, from, std.num.min(to, f.len)) { i, lo, hi =>
-        if !bad {
-            let want = std.num.min(MAX_CHUNK, f.len - i * MAX_CHUNK)
-            let piece: Vec<u8> = []
-            let calls: u64 = 0
-            visit(i) { member =>
-                calls += 1
-                if calls == 1 {
-                    let unpacked = try std.compress.gzip.decompress_into(member, want, mut piece)
-                    if unpacked is .Err(_) { bad = true }
-                }
-            }
-            if calls != 1 || piece.len() != want { bad = true }
-            if !bad {
-                let end = std.num.min(hi, want)
-                // Blood refuses a view of `piece` itself, which the closure above writes to.
-                let whole = std.mem.take(mut piece)
-                sink(whole[lo..end])
+        let want = std.num.min(MAX_CHUNK, f.len - i * MAX_CHUNK)
+        let piece: Vec<u8> = []
+        let calls: u64 = 0
+        visit(i) { member =>
+            calls += 1
+            if calls == 1 {
+                let unpacked = try std.compress.gzip.decompress_into(member, want, mut piece)
+                if unpacked is .Err(_) { bad = true }
             }
         }
+        if calls != 1 || piece.len() != want { bad = true }
+        if !bad {
+            let end = std.num.min(hi, want)
+            // Blood refuses a view of `piece` itself, which the closure above writes to.
+            let whole = std.mem.take(mut piece)
+            sink(whole[lo..end])
+        }
+        !bad
     }
     if bad { fail Error.Corrupt { path: f.path.clone() } }
 }
@@ -222,6 +222,7 @@ pub fn File.range(f: File, from: u64, to: u64) -> Vec<u8> fails { Error } {
                 let end = std.num.min(hi, chunk.len())
                 if lo < end { out.push_bytes(chunk[lo..end]) }
             }
+            true
         }
         return out
     }

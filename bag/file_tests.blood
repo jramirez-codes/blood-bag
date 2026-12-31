@@ -90,7 +90,10 @@ priv fn file_visit_never(chunk: u64, sink: [u8] -> ()) { assert false }
 /// The chunks that `each_touched` visits.
 priv fn file_touched(count: u64, from: u64, to: u64) -> Vec<u64> {
     let out: Vec<u64> = []
-    each_touched(count, from, to) { i, _, _ => out.push(i) }
+    each_touched(count, from, to) { i, _, _ =>
+        out.push(i)
+        true
+    }
     out
 }
 
@@ -571,4 +574,14 @@ test "pieces changes nothing for an owned body" {
     let f = file_make(FILE_HELLO.len(), true, .Owned(file_pack(FILE_HELLO)))
     f.pieces = true
     file_check_contents(f, FILE_HELLO, file_pack(FILE_HELLO))?
+}
+
+/// Lends nothing, and fails the test if any chunk but the first is visited.
+priv fn file_visit_gone(chunk: u64, sink: [u8] -> ()) { assert chunk == 0 }
+
+test "a huge length with the count to match fails at the first missing piece" {
+    let f = file_in_pieces(std.u64.MAX, 17_592_186_044_416, file_visit_gone)
+    file_check_corrupt(f)
+    let all = try f.range(0, std.u64.MAX)
+    assert all is .Err(.Corrupt { .. })
 }

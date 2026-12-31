@@ -94,7 +94,7 @@ pieces, and update `bag` first, since the new code doesn't compile with `bag` 0.
 
 Files with the same contents, stored the same way, share them in the program. Each still has its own function, path and MIME type.
 
-Code from this version of `blood-bag` calls `bag.under`, which `bag` 0.1.0 doesn't have, so update `bag` before you run `gen`. Older
+Code from `blood-bag` 0.2.0 calls `bag.under`, which `bag` 0.1.0 doesn't have, so update `bag` before you run `gen`. Older
 generated code works with the new `bag`.
 
 Text means valid UTF-8 without a NUL byte.

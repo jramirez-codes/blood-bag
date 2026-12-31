@@ -157,23 +157,24 @@ A bigger binary, a longer build, and a step before the build.
 
 | Embedded | Stored | Build | Memory | Binary | Start |
 |---|---|---|---|---|---|
-| nothing | | 1.0 s | 229 MB | 0.12 MB | 1.4 ms |
-| 1 MB | plain | 1.0 s | 269 MB | 1.29 MB | 1.6 ms |
-| 1 MB | compressed | 0.9 s | 254 MB | 0.88 MB | 1.6 ms |
-| 5 MB | plain | 1.2 s | 373 MB | 5.58 MB | 1.6 ms |
-| 5 MB | compressed | 1.1 s | 358 MB | 3.50 MB | 1.5 ms |
-| 20 MB | plain | 1.8 s | 779 MB | 23.08 MB | 1.6 ms |
-| 20 MB | compressed | 1.4 s | 667 MB | 13.34 MB | 1.6 ms |
+| nothing | | 0.9 s | 234 MB | 0.12 MB | 1.4 ms |
+| 1 MB | plain | 1.0 s | 277 MB | 1.30 MB | 1.5 ms |
+| 1 MB | compressed | 1.0 s | 267 MB | 0.88 MB | 1.5 ms |
+| 5 MB | plain | 1.2 s | 408 MB | 5.58 MB | 1.6 ms |
+| 5 MB | compressed | 1.1 s | 361 MB | 3.51 MB | 1.7 ms |
+| 20 MB | plain | 2.3 s | 825 MB | 23.08 MB | 1.7 ms |
+| 20 MB | compressed | 2.2 s | 627 MB | 13.35 MB | 1.8 ms |
 
-One run of `dev/measure` on an AMD Ryzen 9 6900HX, x86_64 Linux, Blood 0.0.28 in Docker. Half of the bytes are random, as in images,
+One run of `dev/measure` on an AMD Ryzen 9 6900HX, x86_64 Linux, Blood 0.0.28 in Docker, while other programs kept the machine busy. Half of the bytes are random, as in images,
 and half are text that packs well. "Build" is a release build with an empty cache. "Memory" is the most the
 compiler used for it. Binary files take a seventh more room than on disk, since they are stored as text. "Start" runs a program that reads one small file.
 
 | Read of a 20 MB file | Time |
 |---|---|
 | 10 bytes of it | 0.54 ms |
-| all of it | 12.55 ms |
-| all of it, compressed | 8.30 ms |
+| all of it | 12.09 ms |
+| 10 bytes of it, compressed | 0.40 ms |
+| all of it, compressed | 9.15 ms |
 
 A small range unpacks only the 1 MiB pieces it touches, of a plain file and of a compressed one.
 

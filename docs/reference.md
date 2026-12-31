@@ -38,6 +38,8 @@ is any number of folders. A pattern without `/`, such as `*.map`, matches the fi
   first `gen`. Each line has the path, the size, the stored size, and `compressed` if the file is stored with gzip. The last line has
   the totals. Sizes are in bytes. The stored size is what the contents take in your program: a text up to 8 MiB takes its own
   size, while longer texts, binary files and compressed data are stored as 8 characters for every 7 bytes. The code and the names around the contents are not counted.
+  Files with the same contents are stored once, for the first of them. The others have a stored size of 0 and say
+  `same contents as` with the path of the first, so the total counts them once.
 - `blood-bag check` exits 1 and names each file that was added, changed or removed since `gen`, and each generated file that was
   edited by hand. Values given with `--define` make no difference. It also names `.blood` files in the output folder that `gen`
   didn't make: move or delete those, since `gen` leaves them alone.
@@ -56,7 +58,7 @@ For the namespace `assets`:
 | `assets.bytes(path)` | the contents as a `Vec<u8>`, copied |
 | `assets.file(path)` | the `bag.File` |
 | `assets.files()` | every file, in order of its path |
-| `assets.under("css")` | the files below a folder |
+| `assets.under("css")` | the files below a folder. Finds the first by binary search, so it builds only these files and a few more |
 | `assets.names.index_html()` | the `bag.File` of `index.html`. If the file is gone, this doesn't compile |
 | `assets.values.COMMIT` | a build detail, as a constant |
 | `assets.Embedded` | the layer for `bag.Files`, see below |
@@ -80,6 +82,11 @@ A compressed file is stored in pieces: each 1 MiB of it is compressed on its own
 blood-bag 0.1.0 has one stream for the whole file: it still works, but every read unpacks all of it. Run `gen` again to get
 pieces, and update `bag` first, since the new code doesn't compile with `bag` 0.1.0. If a piece is damaged, `each_chunk` fails with
 `Corrupt` after it gave the pieces before it.
+
+Files with the same contents, stored the same way, share them in the program. Each still has its own function, path and MIME type.
+
+Code from this version of `blood-bag` calls `bag.under`, which `bag` 0.1.0 doesn't have, so update `bag` before you run `gen`. Older
+generated code works with the new `bag`.
 
 Text means valid UTF-8 without a NUL byte.
 
@@ -191,7 +198,7 @@ share in front of them, or replace the header of the answer.
 
 ## Limits
 
-- **The binary grows** by the size of the files, as stored. Binary files take a seventh more, since they are stored as text: Blood
+- **The binary grows** by the size of the files, as stored, and files with the same contents count once. Binary files take a seventh more, since they are stored as text: Blood
   needs far too much memory to compile byte literals.
 - **Git must not change line endings** in the generated code, since it holds your files as they are. The
   [`.gitattributes`](#gitattributes) that `gen` writes sees to that. The files you embed are yours to protect: if you use `autocrlf`,

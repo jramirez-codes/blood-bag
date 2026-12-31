@@ -47,6 +47,16 @@ files = {
     ".hidden": b"must not be embedded",
 }
 
+# Files with the same contents as another: `gen` stores them once.
+files["copies/empty.css"] = files["empty.txt"]
+files["copies/quotes.css"] = files["quotes.txt"]
+files["copies/1mib-and-1.dat"] = files["1mib-and-1.bin"]
+files["copies/repeats.png"] = files["repeats.bin"]
+# These sort just before and after the folder `copies/`, and aren't in it.
+files["copies-old/x.txt"] = b"before the folder"
+files["copies.txt"] = b"before the folder too"
+files["copies0.txt"] = b"after the folder"
+
 for name, data in files.items():
     path = os.path.join(folder, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)

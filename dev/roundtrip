@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Embeds awkward files, plain and compressed, builds a program with the result and compares every byte.
+# Embeds awkward files, some of them with equal contents, plain and compressed, builds a program with the result and compares every byte.
 # Then tries `check` after a change of each kind, and `bag` as a dependency fetched with Git.
 # Also checks out a project with core.autocrlf set, which must leave the generated files as they were.
 # Needs ./blood-bag: dev/blood build blood_bag.main --release -o blood-bag
@@ -25,6 +25,7 @@ compare() { # compare FOLDER
     local count
     count=$(cat "$1/count")
     dev/blood --sh "set -e; cd $1/app; $root/blood-bag gen --define commit=abc; $root/blood-bag check
+        [ \$($root/blood-bag list | grep -c 'same contents as') = 8 ] || { echo 'list shows other equal files than the 8 there are' >&2; exit 1; }
         cd ..; blood check; blood lint; blood build app.main -o app/app; cd app; ./app $count"
 }
 

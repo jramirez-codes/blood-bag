@@ -12,6 +12,15 @@ pub fn main() -> u8 fails { std.sys.IoError, bag.Error } {
                 wrong += 1
             }
         }
+        for dir in ["", "copies", "copies/", "copies/empty.css", "deep", "deep/er", "nope"] {
+            let want = files.files()
+            want.retain { f => bag.is_under(f.path, dir) }
+            if [f.path.clone() for f in files.under(dir)] != [f.path.clone() for f in want] {
+                std.sys.Stdio.eprintln("WRONG FOLDER: $dir")
+                wrong += 1
+            }
+        }
+        if files.under("copies").len() != 4 { wrong += 1 }
         let args = std.os.args()
         if args.len() != 1 || args[0] != "${embedded.len()}" {
             std.sys.Stdio.eprintln("${embedded.len()} files are embedded")

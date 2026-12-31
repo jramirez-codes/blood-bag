@@ -66,7 +66,8 @@ The first three fail with `bag.Error`: `NotFound`, `NotText`, `Corrupt`, or in d
 Function names are the path in lowercase with `_` for everything but letters and digits. `1.txt` becomes `_1_txt`, a keyword such as
 `fn` becomes `fn_file`, and when two paths give the same name, the later one gets `_2`. The names are in `names.blood`.
 
-A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text` and `gzip`, and:
+A `bag.File` has `path`, `len`, `mime`, `hash` (BLAKE3, in hex), `is_text`, `gzip`, `pieces` (each chunk is a gzip member of its own, which
+counts only with `gzip` and a body in `Chunks`) and `stored_len` (the length as stored, 0 if it isn't known), and:
 
 | Call | Gives |
 |---|---|

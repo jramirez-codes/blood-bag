@@ -207,7 +207,9 @@ priv fn command_list(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         out.push("\n")
     }
     let files = if assets.len() == 1 { "file" } else { "files" }
-    out.push("${assets.len()} $files, $total bytes, $total_stored bytes stored\n")
+    let unit = if total == 1 { "byte" } else { "bytes" }
+    let stored_unit = if total_stored == 1 { "byte" } else { "bytes" }
+    out.push("${assets.len()} $files, $total $unit, $total_stored $stored_unit stored\n")
     std.sys.Stdio.write_out(out)?
     0
 }

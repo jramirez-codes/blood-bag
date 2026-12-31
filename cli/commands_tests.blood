@@ -923,7 +923,7 @@ test "list needs only the config and the files, and writes nothing" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         command_test_project(COMMAND_TEST_PLAIN, "a", "")?
         let before = command_test_names("/p")?
-        assert command_test_run(["list"])? == (0, "\"a.txt\"  1  1\n1 file, 1 bytes, 1 bytes stored\n", "")
+        assert command_test_run(["list"])? == (0, "\"a.txt\"  1  1\n1 file, 1 byte, 1 byte stored\n", "")
         assert command_test_names("/p")? == before
         assert !std.sys.Fs.exists("/p/embedded")?
 

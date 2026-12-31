@@ -13,7 +13,7 @@
 texts. You ship one binary, and nothing can go missing next to it.
 
 > [!WARNING]
-> **Early development.** Version 0.1 is new, and Blood itself is pre-alpha: both will change. Tested on Linux (x86_64 and ARM) and
+> **Early development.** Version 0.2 is new, and Blood itself is pre-alpha: both will change. Tested on Linux (x86_64 and ARM) and
 > macOS 15 (Apple silicon).
 
 ## How it works
@@ -33,7 +33,7 @@ texts. You ship one binary, and nothing can go missing next to it.
 Build the command. You need [Blood](https://blood-lang.org) 0.0.28:
 
 ```sh
-git clone --branch v0.1.0 https://github.com/jramirez-codes/blood-bag
+git clone --branch v0.2.0 https://github.com/jramirez-codes/blood-bag
 cd blood-bag
 blood build blood_bag.main --release -o blood-bag   # put it somewhere on your PATH
 ```
@@ -41,7 +41,7 @@ blood build blood_bag.main --release -o blood-bag   # put it somewhere on your P
 Then, in the folder of your own `package.blood`, with your files in `assets/`:
 
 ```sh
-blood pkg add github:jramirez-codes/blood-bag@v0.1.0 --path bag
+blood pkg add github:jramirez-codes/blood-bag@v0.2.0 --path bag
 blood-bag init assets   # writes the config, blood-bag.json
 blood-bag gen           # writes the Blood code, into embedded/assets
 ```

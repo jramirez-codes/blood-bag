@@ -1,6 +1,6 @@
 Package {
     name: "blood_bag"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "blood_bag.main"
     caps: [.Fs, .Env, .Stdio]
     deps: [Dep { name: "bag" }]

@@ -1,6 +1,6 @@
 namespace blood_bag
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 /// The config file, in the folder where `blood-bag` runs.
 pub const CONFIG_NAME: str = "blood-bag.json"

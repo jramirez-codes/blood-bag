@@ -909,6 +909,42 @@ test "list says what is compressed" {
     }
 }
 
+test "list counts equal files once, and says which file they share with" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_PLAIN, "hello\n", "")?
+        std.sys.write_text("/p/assets/b.txt", "hello\n")?
+        let expected = "\"a.txt\"   6  6\n\"b.txt\"   6  0  same contents as \"a.txt\"\n2 files, 12 bytes, 6 bytes stored\n"
+        assert command_test_run(["list"])? == (0, expected, "")
+    }
+}
+
+test "list says that equal files are compressed and shared" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let page = ""
+        for _ in 0..1000 { page.push("<p>hi</p>\n") }
+        command_test_project(r#"{"folders": ["assets"], "compress": true}"#, page, "")?
+        std.sys.write_text("/p/assets/b.txt", page)?
+
+        let packed = std.bytes.Bytes.new()
+        literal_pack(mut packed, std.compress.gzip.compress(std.bytes.of_str(page)))
+        let small = packed.len()
+        let none = ""
+        std.text.push_pad_start(mut none, "0", "$small".len(), std.text.Char(' '))
+        let expected = "\"a.txt\"  10000  $small  compressed\n\"b.txt\"  10000  $none  compressed, same contents as \"a.txt\"\n2 files, 20000 bytes, $small bytes stored\n"
+        assert command_test_run(["list"])? == (0, expected, "")
+    }
+}
+
+test "list escapes the name of the file that another shares with" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(COMMAND_TEST_PLAIN, "a", "")?
+        std.sys.write_text("/p/assets/0\n9 files", "xy")?
+        std.sys.write_text("/p/assets/1", "xy")?
+        let expected = "\"0\\u{a}9 files\"  2  2\n\"1\"              2  0  same contents as \"0\\u{a}9 files\"\n\"a.txt\"          1  1\n3 files, 5 bytes, 3 bytes stored\n"
+        assert command_test_run(["list"])? == (0, expected, "")
+    }
+}
+
 test "list can't be fooled by a file name, and lines up" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         command_test_project(COMMAND_TEST_PLAIN, "a", "")?

@@ -585,3 +585,107 @@ test "a huge length with the count to match fails at the first missing piece" {
     let all = try f.range(0, std.u64.MAX)
     assert all is .Err(.Corrupt { .. })
 }
+
+/// Files in order of their path's bytes, with folders whose names start alike.
+priv fn file_tree(i: u64) -> File {
+    let path: str = match i {
+        0 => "!first/a"
+        1 => "!first/b"
+        2 => "Zoo/x"
+        3 => "a"
+        4 => "a/b/c/d"
+        5 => "a/b/e"
+        6 => "b"
+        7 => "c.txt"
+        8 => "cs/a"
+        9 => "css"
+        10 => "css-old/x"
+        11 => "css.txt"
+        12 => "css/a"
+        13 => "css/b/c"
+        14 => "css/b/d"
+        15 => "css/z"
+        16 => "css0"
+        17 => "css2/x"
+        18 => "cst"
+        19 => "d/e/f"
+        20 => "m"
+        21 => "n/o"
+        22 => "sub"
+        23 => "sub/é"
+        24 => "z"
+        25 => "zz/a"
+        26 => "zz/b"
+        27 => "é.txt"
+        28 => "é/a"
+        29 => "é/ß/ñ"
+        30 => "ü/x"
+        _ => "ü/y"
+    }
+    File.from_bytes(path, [])
+}
+
+const FILE_TREE: u64 = 32
+
+priv fn file_paths(files: Vec<File>) -> Vec<str> { [f.path.clone() for f in files] }
+
+test "under gives what filtering every file gives" {
+    for i in 1..FILE_TREE {
+        assert std.bytes.cmp(file_tree(i - 1).path, file_tree(i).path) is .Less
+    }
+    let dirs: Vec<str> = [
+        "", "css", "css/", "css//", "/", "//", "c", "cs", "css/b", "css/b/", "css/b/c", "css-old",
+        "css2", "nope", " ", "!first", "a", "a/b", "sub", "zz", "é", "é/ß", "ü", "ü/", "ý",
+        "a folder whose name is longer than every path in the table",
+    ]
+    for count in 0..=FILE_TREE {
+        for dir in dirs {
+            let want: Vec<str> = []
+            for f in all(count, file_tree) {
+                if is_under(f.path, dir) { want.push(f.path.clone()) }
+            }
+            assert file_paths(under(dir, count, file_tree)) == want
+        }
+    }
+}
+
+test "under css leaves out the names that only start like it" {
+    let want: Vec<str> = ["css/a", "css/b/c", "css/b/d", "css/z"]
+    assert file_paths(under("css", FILE_TREE, file_tree)) == want
+    assert file_paths(under("css/", FILE_TREE, file_tree)) == want
+}
+
+/// File `i` of 1000, `d00/f00` to `d99/f09`.
+priv fn file_of_thousand(i: u64) -> File {
+    assert i < 1000
+    let d = i / 10
+    File.from_bytes("d${d / 10}${d % 10}/f0${i % 10}", [])
+}
+
+/// Fails the test if a file is built that listing `d50` has no need of: it needs those that the
+/// binary search looks at, the ten in the folder and the one after them.
+priv fn file_of_d50(i: u64) -> File {
+    let searched = i == 250 || i == 375 || i == 438 || i == 469 || i == 485 || i == 493 || i == 497 || i == 499
+    assert searched || (i >= 500 && i <= 510)
+    file_of_thousand(i)
+}
+
+test "under builds only the files it has to" {
+    let got = file_paths(under("d50", 1000, file_of_d50))
+    assert got == [file_of_thousand(i).path.clone() for i in 500u64..510]
+    let last = file_paths(under("d99", 1000, file_of_thousand))
+    assert last == [file_of_thousand(i).path.clone() for i in 990u64..1000]
+}
+
+/// Fails the test if any file is built.
+priv fn file_no_file(i: u64) -> File {
+    assert false
+    File.from_bytes("", [])
+}
+
+test "under gives nothing from an empty list" {
+    let dirs: Vec<str> = ["", "/", "//", "css", "css//", "é"]
+    for dir in dirs {
+        assert under(dir, 0, file_no_file).is_empty()
+    }
+}

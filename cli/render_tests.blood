@@ -119,11 +119,7 @@ test "the sample gives the expected names, index and data" {
         pub fn files() -> Vec<bag.File> { bag.all(COUNT, at) }
 
         /// The files below a folder, in order of their path.
-        pub fn under(dir: str) -> Vec<bag.File> {
-            let found = files()
-            found.retain { f => bag.is_under(f.path, dir) }
-            found
-        }
+        pub fn under(dir: str) -> Vec<bag.File> { bag.under(dir, COUNT, at) }
 
         /// The files in this binary, for code that uses the service `bag.Files`.
         pub layer Embedded: bag.Files {

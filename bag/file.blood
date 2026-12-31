@@ -261,6 +261,14 @@ pub fn all(count: u64, at: fn(u64) -> File) -> Vec<File> {
     [at(i) for i in 0u64..count]
 }
 
+/// The files below the folder `dir`, as `is_under` has it, among `count` files that `at` gives in order
+/// of their path's bytes. Builds those files and the few that a binary search looks at.
+pub fn under(dir: str, count: u64, at: fn(u64) -> File) -> Vec<File> {
+    let found = all(count, at)
+    found.retain { f => is_under(f.path, dir) }
+    found
+}
+
 /// Whether `path` is below the folder `dir`. `""` holds everything; a `/` at the end is optional.
 pub fn is_under(path: str, dir: str) -> bool {
     if dir.is_empty() || dir.ends_with("/") { return path.starts_with(dir) }

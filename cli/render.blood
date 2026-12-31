@@ -26,8 +26,11 @@ priv struct RenderData {
 @derive(Copy)
 pub struct Stored {
     /// In bytes: a text up to `RENDER_TEXT_MAX` as it is, anything else as `literal_pack` writes it.
+    /// 0 for a file that shares the constants of an earlier one.
     pub size: u64
     pub compressed: bool
+    /// The number of the earlier file whose constants this one shares.
+    pub same_as: Option<u64>
 }
 
 /// The generated files. `assets` are in the order of their paths, which `bag.find` relies on.
@@ -76,7 +79,7 @@ pub fn render_stored(config: Config, assets: Vec<Asset>) -> Vec<Stored> fails { 
         let entries = std.bytes.Bytes.new()
         let data = RenderData { current: std.bytes.Bytes.new(), done: [], head: "", stored: 0 }
         let compressed = render_entry(mut entries, mut data, config, asset, "f", 0)
-        out.push(Stored { size: data.stored, compressed })
+        out.push(Stored { size: data.stored, compressed, same_as: .None })
     }
     out
 }
@@ -303,11 +306,7 @@ priv fn render_index(ns: str, names: Vec<str>) -> Vec<u8> {
         pub fn files() -> Vec<bag.File> { bag.all(COUNT, at) }
 
         /// The files below a folder, in order of their path.
-        pub fn under(dir: str) -> Vec<bag.File> {
-            let found = files()
-            found.retain { f => bag.is_under(f.path, dir) }
-            found
-        }
+        pub fn under(dir: str) -> Vec<bag.File> { bag.under(dir, COUNT, at) }
 
         /// The files in this binary, for code that uses the service `bag.Files`.
         pub layer Embedded: bag.Files {

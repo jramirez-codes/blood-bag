@@ -264,8 +264,25 @@ pub fn all(count: u64, at: fn(u64) -> File) -> Vec<File> {
 /// The files below the folder `dir`, as `is_under` has it, among `count` files that `at` gives in order
 /// of their path's bytes. Builds those files and the few that a binary search looks at.
 pub fn under(dir: str, count: u64, at: fn(u64) -> File) -> Vec<File> {
-    let found = all(count, at)
-    found.retain { f => is_under(f.path, dir) }
+    // The paths below the folder start with `prefix`, so they are next to each other.
+    let prefix = dir.clone()
+    if !dir.is_empty() && !dir.ends_with("/") { prefix.push("/") }
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        match std.bytes.cmp(at(mid).path, prefix) {
+            .Less => { lo = mid + 1 }
+            _ => { hi = mid }
+        }
+    }
+    let found: Vec<File> = []
+    while lo < count {
+        let f = at(lo)
+        if !is_under(f.path, dir) { break }
+        found.push(move f)
+        lo += 1
+    }
     found
 }
 

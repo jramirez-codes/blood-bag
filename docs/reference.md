@@ -34,6 +34,10 @@ is any number of folders. A pattern without `/`, such as `*.map`, matches the fi
   it made itself. If it is stopped halfway, run it again. If `blood-bag.lock.json` was deleted, it knows its own files by the
   checksum in their second line, and refuses to replace one that was edited. Files from before there was a checksum are refused too:
   move or delete those.
+- `blood-bag list` shows what `gen` would embed and writes nothing. It needs only the config and the files, so it works before the
+  first `gen`. Each line has the path, the size, the stored size, and `compressed` if the file is stored with gzip. The last line has
+  the totals. Sizes are in bytes. The stored size is what the contents take in your program: a text up to 8 MiB takes its own
+  size, while longer texts, binary files and compressed data are stored as 8 characters for every 7 bytes. The code and the names around the contents are not counted.
 - `blood-bag check` exits 1 and names each file that was added, changed or removed since `gen`, and each generated file that was
   edited by hand. Values given with `--define` make no difference. It also names `.blood` files in the output folder that `gen`
   didn't make: move or delete those, since `gen` leaves them alone.
@@ -145,10 +149,26 @@ bag_http.respond(req, bag_http.Options { prefix: "/static/", index: "", cache_co
 | `prefix` | `"/"` | the part of the URL before the embedded path. Starts and ends with `/` |
 | `index` | `"index.html"` | the file for a folder, `""` for none |
 | `cache_control` | `"no-cache"` | the `Cache-Control` header, `""` for none. A URL with the file's hash has its own, see below |
+| `fallback` | `""` | the embedded path of the page for paths that aren't embedded, `""` for none |
+| `not_found` | `""` | the embedded path of the page sent with a 404, `""` for none |
 
 It answers `GET` and `HEAD` with `Content-Type`, `ETag`, `304`, single byte ranges and, when the browser accepts it, the stored gzip
 form. A path that isn't embedded is a 404. A file is copied into memory for each answer, and `http`
 copies it once more to send it. A text that is stored plain in one piece (up to 8 MiB) skips the first copy.
+
+For a single-page app that routes in the browser:
+
+```blood
+bag_http.respond(req, bag_http.Options { fallback: "index.html", not_found: "404.html" })
+```
+
+- `/users/7` gets `index.html` with status 200, and the app shows the right page. The redirect to a folder with an index comes first.
+- `/app.js` stays a 404 if it isn't embedded: `fallback` never answers a path whose last part has a `.` in it. Nor does it answer a
+  path outside `prefix`, or one that isn't UTF-8 or has a NUL in it.
+- The fallback page has `cache_control` even with its hash in `v`, since the URL isn't its own.
+- Every 404 from `respond` has the page `not_found` as its body, always whole: no `ETag`, `304` or ranges. It has `cache_control`
+  too. A bad escape such as `/%zz` never gets to `respond`: `http` answers it with a 400 of its own.
+- If `fallback` isn't embedded, the answer is a 404. If `not_found` isn't, the 404 is a plain one.
 
 ## `bag_http.url`
 

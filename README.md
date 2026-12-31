@@ -46,6 +46,8 @@ blood-bag init assets   # writes the config, blood-bag.json
 blood-bag gen           # writes the Blood code, into embedded/assets
 ```
 
+`blood-bag list` shows what `gen` would embed and how much room each file takes in the program. It writes nothing.
+
 And use them:
 
 ```blood

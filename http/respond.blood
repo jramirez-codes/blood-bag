@@ -17,6 +17,11 @@ pub struct Options {
     pub cache_control: str = "no-cache"
     /// The part of the URL before the embedded path. Starts and ends with `/`.
     pub prefix: str = "/"
+    /// The embedded path of the page for a path that isn't embedded, answered with 200, `""` for none. For apps that
+    /// route in the browser. A path whose last part has a `.` stays a 404.
+    pub fallback: str = ""
+    /// The embedded path of the page sent as the body of a 404, `""` for none.
+    pub not_found: str = ""
 }
 
 /// The `Cache-Control` of a file whose URL holds its current hash.
@@ -36,8 +41,8 @@ pub fn respond(req: http.Request, options: Options = Options {}) -> http.Respons
     let method = req.head.method
     let is_head = method is http.Method.Head
     if !is_head && !(method is http.Method.Get) { return http.Response.wrong_method("GET, HEAD") }
-    let raw = std.text.from_utf8_slice(req.path()) catch { std.Malformed { .. } => return http.Response.status(404) }
-    let key = respond_key(raw, options.prefix) ?? return http.Response.status(404)
+    let raw = std.text.from_utf8_slice(req.path()) catch { std.Malformed { .. } => return respond_not_found(req, options, is_head) }
+    let key = respond_key(raw, options.prefix) ?? return respond_not_found(req, options, is_head)
     let asked = key.clone()
     if asked.is_empty() || asked.ends_with("/") { asked.push(options.index) }
     try {
@@ -45,7 +50,7 @@ pub fn respond(req: http.Request, options: Options = Options {}) -> http.Respons
         let cache_control = if url_is_current(req, file) { RESPOND_IMMUTABLE } else { options.cache_control }
         respond_file(req, file, cache_control, is_head)?
     } catch {
-        bag.Error.NotFound { .. } => respond_missing(req, raw, key, options.index),
+        bag.Error.NotFound { .. } => respond_missing(req, raw, key, options, is_head),
         bag.Error.NotText { .. } | bag.Error.Corrupt { .. } | bag.Error.Unreadable { .. } => http.Response.status(500),
     }
 }
@@ -61,15 +66,52 @@ priv fn respond_key(raw: str, prefix: str) -> Option<str> {
     .Some(key)
 }
 
-/// The answer when no file has the path: a redirect if it names a folder with an index.
-priv fn respond_missing(req: http.Request, raw: str, key: str, index: str) -> http.Response needs { bag.Files } {
-    if index.is_empty() || key.is_empty() || key.ends_with("/") { return http.Response.status(404) }
+/// The answer when no file has the path: a redirect if it names a folder with an index, then the
+/// fallback page, then a 404.
+priv fn respond_missing(req: http.Request, raw: str, key: str, options: Options, is_head: bool) -> http.Response needs { bag.Files } {
+    if !options.index.is_empty() && !key.is_empty() && !key.ends_with("/") {
+        let folder: Option<http.Response> = try {
+            let _ = bag.Files.file("$key/${options.index}")?
+            .Some(http.Response.status(301).with_added_header("Location", respond_location(raw, req.query())))
+        } catch {
+            bag.Error.NotFound { .. } => .None,
+            bag.Error.NotText { .. } | bag.Error.Corrupt { .. } | bag.Error.Unreadable { .. } => .Some(http.Response.status(500)),
+        }
+        if move folder is .Some(res) { return res }
+    }
+    if options.fallback.is_empty() || respond_names_file(key) { return respond_not_found(req, options, is_head) }
     try {
-        let _ = bag.Files.file("$key/$index")?
-        http.Response.status(301).with_added_header("Location", respond_location(raw, req.query()))
+        // Never `RESPOND_IMMUTABLE`: the URL isn't the page's own, whatever its `v` says.
+        respond_file(req, bag.Files.file(options.fallback)?, options.cache_control, is_head)?
     } catch {
-        bag.Error.NotFound { .. } => http.Response.status(404),
+        bag.Error.NotFound { .. } => respond_not_found(req, options, is_head),
         bag.Error.NotText { .. } | bag.Error.Corrupt { .. } | bag.Error.Unreadable { .. } => http.Response.status(500),
+    }
+}
+
+/// Whether the last part of the path has a `.`, as the name of a file does.
+priv fn respond_names_file(key: str) -> bool {
+    let from = try { std.text.rfind(key, "/")? + 1 } catch { std.NotFound { .. } => 0 }
+    key[from..].contains(".")
+}
+
+/// A 404, with the `not_found` page if there is one. The page can't be the reason for another
+/// status: if it can't be read, the 404 is a plain one.
+priv fn respond_not_found(req: http.Request, options: Options, is_head: bool) -> http.Response needs { bag.Files } {
+    if options.not_found.is_empty() { return http.Response.status(404) }
+    try {
+        let file = bag.Files.file(options.not_found)?
+        let gzip = file.gzip && respond_accepts_gzip(respond_values(req, "accept-encoding"))
+        let res = http.Response { status: 404, content_type: "", headers: "", body: respond_whole(file, gzip, is_head)? }
+        if !options.cache_control.is_empty() { respond_header(mut res, "Cache-Control", options.cache_control) }
+        if file.gzip { respond_header(mut res, "Vary", "Accept-Encoding") }
+        respond_header(mut res, "Content-Type", respond_content_type(file))
+        respond_header(mut res, "X-Content-Type-Options", "nosniff")
+        if gzip { respond_header(mut res, "Content-Encoding", "gzip") }
+        res
+    } catch {
+        bag.Error.NotFound { .. } | bag.Error.NotText { .. } | bag.Error.Corrupt { .. } | bag.Error.Unreadable { .. } =>
+            http.Response.status(404),
     }
 }
 
@@ -136,16 +178,10 @@ priv fn respond_file(
         }
     }
 
-    let body: http.Body = if is_head {
-        .SizedEmpty(if gzip { respond_stored_len(file) } else { file.len })
-    } else if gzip {
-        .Bytes(file.stored())
-    } else if status == 206 {
+    let body: http.Body = if !is_head && status == 206 {
         .Bytes(file.range(from, to)?)
-    } else if !file.gzip && file.body is .Text(text) {
-        .Text(text.clone())
     } else {
-        .Bytes(file.bytes()?)
+        respond_whole(file, gzip, is_head)?
     }
     let res = http.Response { status, content_type: "", headers: "", body }
     respond_cache_headers(mut res, file, etag, cache_control)
@@ -155,6 +191,19 @@ priv fn respond_file(
     if gzip { respond_header(mut res, "Content-Encoding", "gzip") }
     if status == 206 { respond_header(mut res, "Content-Range", "bytes $from-${to - 1}/${file.len}") }
     res
+}
+
+/// The body with the whole of `file`: the stored bytes if `gzip`, and for HEAD only their length.
+priv fn respond_whole(file: bag.File, gzip: bool, is_head: bool) -> http.Body fails { bag.Error } {
+    if is_head {
+        .SizedEmpty(if gzip { respond_stored_len(file) } else { file.len })
+    } else if gzip {
+        .Bytes(file.stored())
+    } else if !file.gzip && file.body is .Text(text) {
+        .Text(text.clone())
+    } else {
+        .Bytes(file.bytes()?)
+    }
 }
 
 /// The length of the contents as stored, without copying them.

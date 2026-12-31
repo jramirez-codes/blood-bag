@@ -1,4 +1,4 @@
-// The command line: `init`, `gen` and `check`.
+// The command line: `init`, `gen`, `list` and `check`.
 namespace blood_bag
 
 const COMMAND_USAGE: str = """
@@ -7,6 +7,7 @@ const COMMAND_USAGE: str = """
     usage:
       blood-bag init [FOLDER]                write blood-bag.json (FOLDER: assets)
       blood-bag gen [--define NAME=TEXT]...  generate the code
+      blood-bag list                         show what gen would embed
       blood-bag check                        say whether the code is up to date
       blood-bag --help
       blood-bag --version
@@ -44,6 +45,10 @@ priv fn command_dispatch(root: str, args: Vec<str>) -> u8 needs { std.sys.Fs, st
         }
         "init" => command_init(root, args)?,
         "gen" => command_gen(root, args)?,
+        "list" => {
+            if !alone { fail command_unknown(args[1]) }
+            command_list(root)?
+        }
         "check" => {
             if !alone { fail command_unknown(args[1]) }
             command_check(root)?
@@ -166,6 +171,47 @@ priv fn command_size(n: u64) -> str {
     let unit = if n < 1_000_000 { "kB" } else { "MB" }
     let tenths = if n < 1_000_000 { n / 100 } else { n / 100_000 }
     "${tenths / 10}.${tenths % 10} $unit"
+}
+
+/// Prints a line for each file that `gen` would embed, and one of totals.
+priv fn command_list(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let config = command_config(root)?
+    let assets = scan(root, config)?
+    let stored = render_stored(config, assets)?
+
+    let paths: Vec<str> = Vec.with_capacity(assets.len())
+    let path_width: u64 = 0
+    let total: u64 = 0
+    let total_stored: u64 = 0
+    for i in 0..assets.len() {
+        let path = shown(assets[i].path)
+        path_width = std.num.max(path_width, std.text.str_width(path))
+        paths.push(path)
+        total += assets[i].bytes.len()
+        total_stored += stored[i].size
+    }
+    // No number in a column is longer than the total.
+    let size_width = "$total".len()
+    let stored_width = "$total_stored".len()
+
+    let out = ""
+    for i in 0..assets.len() {
+        out.push(paths[i])
+        // `push_pad_end` counts characters, and some take two cells of the terminal or none.
+        for _ in std.text.str_width(paths[i])..path_width { out.push(" ") }
+        out.push("  ")
+        std.text.push_pad_start(mut out, "${assets[i].bytes.len()}", size_width, std.text.Char(' '))
+        out.push("  ")
+        std.text.push_pad_start(mut out, "${stored[i].size}", stored_width, std.text.Char(' '))
+        if stored[i].compressed { out.push("  compressed") }
+        out.push("\n")
+    }
+    let files = if assets.len() == 1 { "file" } else { "files" }
+    let unit = if total == 1 { "byte" } else { "bytes" }
+    let stored_unit = if total_stored == 1 { "byte" } else { "bytes" }
+    out.push("${assets.len()} $files, $total $unit, $total_stored $stored_unit stored\n")
+    std.sys.Stdio.write_out(out)?
+    0
 }
 
 priv fn command_check(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Fault, std.sys.IoError } {

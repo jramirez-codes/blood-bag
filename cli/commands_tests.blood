@@ -953,3 +953,23 @@ test "list with a bad config" {
         }
     }
 }
+
+test "list counts every piece of a compressed file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        command_test_project(r#"{"folders": ["assets"], "compress": true}"#, "hello\n", "")?
+        let bytes: Vec<u8> = Vec.filled(bag.MAX_CHUNK, 'a')
+        for _ in 0..9 { bytes.push('b') }
+        let packed = std.bytes.Bytes.new()
+        literal_pack(mut packed, std.compress.gzip.compress(bytes.view_of()[0..bag.MAX_CHUNK]))
+        let first = packed.len()
+        literal_pack(mut packed, std.compress.gzip.compress(bytes.view_of()[bag.MAX_CHUNK..bytes.len()]))
+        let stored = packed.len()
+        assert stored > first
+        std.sys.Fs.write("/p/assets/big.txt", bytes)?
+
+        let (status, out, err) = command_test_run(["list"])?
+        assert status == 0 && err == ""
+        assert out.contains("\"big.txt\"  1048585  ${stored}  compressed\n")
+        assert out.ends_with("2 files, 1048591 bytes, ${stored + 6} bytes stored\n")
+    }
+}

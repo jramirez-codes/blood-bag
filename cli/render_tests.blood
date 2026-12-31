@@ -208,7 +208,9 @@ test "compression is kept only when it saves enough" {
     let packed = render(render_test_config(true, false), [render_test_asset("z", zeros)], [])?
     let names = render_test_text(packed, "names.blood")
     assert names.contains("len: 10000\n")
-    assert names.contains("is_text: false\n        gzip: true\n        body: .Chunks { count: 1,")
+    let stored = std.compress.gzip.compress(zeros).len()
+    let lines = "is_text: false\n        gzip: true\n        pieces: true\n        stored_len: ${stored}\n        body: .Chunks { count: 1,"
+    assert names.contains(lines)
     let unpacked = render(render_test_config(false, false), [render_test_asset("z", zeros)], [])?
     assert !render_test_text(unpacked, "names.blood").contains("gzip")
 
@@ -226,6 +228,90 @@ test "compression is kept only when it saves enough" {
     let kept = render(render_test_config(true, false), assets, [])?
     assert !render_test_text(kept, "names.blood").contains("gzip")
     assert render_test_text(kept, "names.blood").contains(".Text(app.x.data.T0)")
+}
+
+/// What the constant `name` of the data file holds, unpacked as the program would.
+priv fn render_test_chunk(data: str, name: str) -> Vec<u8> {
+    let after = data.split("const ${name}: str = r")
+    assert after.len() == 2
+    let literal = after[1].clone()
+    let hashes = literal.find("\"") ?? 0
+    let close = "\""
+    for _ in 0..hashes { close.push("#") }
+    let end = literal.find_from(close, hashes + 1) ?? 0
+    let text: str = literal[hashes + 1..end]
+    let got: Vec<u8> = []
+    bag.lend(std.bytes.of_str(text)) { bytes =>
+        for byte in bytes { got.push(byte) }
+    }
+    got
+}
+
+/// Renders `bytes` with compression, and checks that chunk `j` is the member for piece `j` and that
+/// the members joined give the file back.
+priv fn render_test_pieces(bytes: [u8], count: u64) fails { Fault, std.compress.gzip.Error } {
+    let outputs = render(render_test_config(true, false), [render_test_asset("a", bytes)], [])?
+    let names = render_test_text(outputs, "names.blood")
+    let data = render_test_text(outputs, "data_0000.blood")
+    assert render_test_count(data, "const B0_") == count
+    assert names.contains("body: .Chunks { count: ${count},")
+
+    let joined: Vec<u8> = []
+    let stored: u64 = 0
+    for j in 0..count {
+        let from = j * bag.MAX_CHUNK
+        let to = std.num.min(from + bag.MAX_CHUNK, bytes.len())
+        let member = std.compress.gzip.compress(bytes[from..to])
+        let chunk = render_test_chunk(data, "B0_${j}")
+        assert chunk == member
+        stored += member.len()
+        for byte in chunk { joined.push(byte) }
+    }
+    assert names.contains("gzip: true\n        pieces: true\n        stored_len: ${stored}\n")
+    assert std.compress.gzip.decompress(joined, bytes.len())? == bytes.to_vec()
+}
+
+/// Two whole pieces and 5 bytes more, each unlike the others.
+priv fn render_test_long() -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.filled(bag.MAX_CHUNK, 'a')
+    for _ in 0..bag.MAX_CHUNK { bytes.push('b') }
+    for _ in 0..5 { bytes.push('c') }
+    bytes
+}
+
+test "each piece of a compressed file is a gzip member in a chunk of its own" {
+    render_test_pieces(render_test_long(), 3)?
+}
+
+test "compressed pieces are cut at 1 MiB" {
+    let whole: Vec<u8> = Vec.filled(bag.MAX_CHUNK, 'a')
+    render_test_pieces(whole, 1)?
+    whole.push('b')
+    render_test_pieces(whole, 2)?
+}
+
+test "compression is decided for the whole file, not for each piece" {
+    let bytes = render_test_random(bag.MAX_CHUNK)
+    assert std.compress.gzip.compress(bytes).len() > bag.MAX_CHUNK
+    for _ in 0..bag.MAX_CHUNK { bytes.push(0) }
+    render_test_pieces(bytes, 2)?
+}
+
+test "a plain file has no pieces and no stored length" {
+    let outputs = render(render_test_config(true, false), [render_test_asset("a", b"x")], [])?
+    let names = render_test_text(outputs, "names.blood")
+    assert !names.contains("pieces")
+    assert !names.contains("stored_len")
+}
+
+test "the same input gives the same bytes in several compressed pieces" {
+    let assets: Vec<Asset> = [render_test_asset("a", render_test_long())]
+    let first = render(render_test_config(true, false), assets, [])?
+    let second = render(render_test_config(true, false), assets, [])?
+    assert render_test_names(first) == render_test_names(second)
+    for output in first {
+        assert render_test_text(second, output.name) == render_test_text(first, output.name)
+    }
 }
 
 test "a file is split after 1 MiB and data files after 8 MiB of source" {

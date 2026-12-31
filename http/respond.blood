@@ -208,6 +208,7 @@ priv fn respond_whole(file: bag.File, gzip: bool, is_head: bool) -> http.Body fa
 
 /// The length of the contents as stored, without copying them.
 priv fn respond_stored_len(file: bag.File) -> u64 {
+    if file.stored_len != 0 { return file.stored_len }
     let len: u64 = 0
     file.each_stored { chunk => len += chunk.len() }
     len

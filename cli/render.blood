@@ -156,7 +156,8 @@ priv fn render_entry(
 ) -> bool {
     let len = asset.bytes.len()
     let text = bag.is_text(asset.bytes)
-    let packed: Option<Vec<u8>> = if config.compress { render_pack(asset.bytes) } else { .None }
+    let packed: Option<Vec<Vec<u8>>> =
+        if config.compress { render_pack(asset.bytes) } else { .None }
 
     entries.push_str("\n/// `")
     literal_comment(mut entries, asset.path)
@@ -167,9 +168,15 @@ priv fn render_entry(
     let hash = std.enc.hex_str(std.hash.blake3(asset.bytes)[..])
     entries.push_str("\n        hash: \"${hash}\"\n        is_text: ${text}\n")
 
-    if packed is .Some(small) {
-        entries.push_str("        gzip: true\n")
-        render_chunks(mut entries, mut data, config.ns, small, i)
+    if packed is .Some(members) {
+        let stored: u64 = 0
+        for member in members {
+            stored += member.len()
+        }
+        entries.push_str("        gzip: true\n        pieces: true\n        stored_len: ${stored}\n")
+        render_chunks(mut entries, mut data, config.ns, i, members.len()) { j, mut out =>
+            literal_pack(mut out, members[j])
+        }
     } else if text && len <= RENDER_TEXT_MAX {
         let item = std.bytes.Bytes.with_capacity(len + 64)
         item.push_str("pub const T${i}: str = ")
@@ -179,37 +186,50 @@ priv fn render_entry(
         data.stored += len
         entries.push_str("        body: .Text(${config.ns}.data.T${i})\n")
     } else {
-        render_chunks(mut entries, mut data, config.ns, asset.bytes, i)
+        let count = (len + bag.MAX_CHUNK - 1) / bag.MAX_CHUNK
+        render_chunks(mut entries, mut data, config.ns, i, count) { j, mut out =>
+            let from = j * bag.MAX_CHUNK
+            literal_pack(mut out, asset.bytes[from..std.num.min(from + bag.MAX_CHUNK, len)])
+        }
     }
     entries.push_str("    }\n}\n")
     packed.is_some()
 }
 
-/// The compressed contents, if they save enough.
-priv fn render_pack(bytes: [u8]) -> Option<Vec<u8>> {
-    let packed = std.compress.gzip.compress(bytes)
-    if packed.len() >= bytes.len() { return .None }
-    let saved = bytes.len() - packed.len()
-    if saved >= RENDER_GZIP_MIN && saved * 10 >= bytes.len() { .Some(packed) } else { .None }
+/// Each `bag.MAX_CHUNK` piece of the contents as a gzip member of its own, if together they save
+/// enough. A member can be a little longer than its piece.
+priv fn render_pack(bytes: [u8]) -> Option<Vec<Vec<u8>>> {
+    let count = (bytes.len() + bag.MAX_CHUNK - 1) / bag.MAX_CHUNK
+    let members: Vec<Vec<u8>> = Vec.with_capacity(count)
+    let total: u64 = 0
+    for j in 0..count {
+        let from = j * bag.MAX_CHUNK
+        let to = std.num.min(from + bag.MAX_CHUNK, bytes.len())
+        let member = std.compress.gzip.compress(bytes[from..to])
+        total += member.len()
+        members.push(move member)
+    }
+    if total >= bytes.len() { return .None }
+    let saved = bytes.len() - total
+    if saved >= RENDER_GZIP_MIN && saved * 10 >= bytes.len() { .Some(members) } else { .None }
 }
 
-/// Writes the constants of `stored`, which isn't empty, their visitor and the `body` line.
+/// Writes the constants of `count` chunks, which isn't 0, their visitor and the `body` line.
+/// `chunk` appends the stored bytes of one chunk, packed by `literal_pack`.
 priv fn render_chunks(
     mut entries: std.bytes.Bytes,
     mut data: RenderData,
     ns: str,
-    stored: [u8],
     i: u64,
+    count: u64,
+    chunk: (u64, mut std.bytes.Bytes) -> (),
 ) {
-    let count = (stored.len() + bag.MAX_CHUNK - 1) / bag.MAX_CHUNK
     let item = std.bytes.Bytes.new()
     let packed = std.bytes.Bytes.new()
     for j in 0..count {
-        let from = j * bag.MAX_CHUNK
-        let to = std.num.min(from + bag.MAX_CHUNK, stored.len())
         item.clear()
         packed.clear()
-        literal_pack(mut packed, stored[from..to])
+        chunk(j, mut packed)
         data.stored += packed.len()
         item.push_str("const B${i}_${j}: str = ")
         literal_raw(mut item, packed.view_of())

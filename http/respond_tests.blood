@@ -409,3 +409,74 @@ test "HEAD and a range of a text body are the same as of an owned one" {
     let part = respond_body(http.Method.Get, RESPOND_PAGE, true, "Range: bytes=2-5")
     assert part.body is .Bytes(_)
 }
+
+const RESPOND_TAIL: str = "tail"
+
+priv fn respond_piece(chunk: u64) -> Vec<u8> {
+    if chunk == 0 {
+        let bytes: Vec<u8> = Vec.filled(bag.MAX_CHUNK, 'a')
+        std.compress.gzip.compress(bytes)
+    } else {
+        std.compress.gzip.compress(std.bytes.of_str(RESPOND_TAIL))
+    }
+}
+
+priv fn respond_piece_visit(chunk: u64, sink: [u8] -> ()) { sink(respond_piece(chunk)) }
+
+priv fn respond_never_visit(chunk: u64, sink: [u8] -> ()) { assert false }
+
+/// `big.txt` in two pieces. `counted` leaves `stored_len` unset.
+layer RespondPieceFiles(move counted: bool, move visited: bool): bag.Files {
+    fn file(path: str) -> bag.File fails { bag.Error } {
+        if path != "big.txt" { fail bag.Error.NotFound { path: path.clone() } }
+        let file = respond_test_file(path, [])
+        file.len = bag.MAX_CHUNK + RESPOND_TAIL.len()
+        file.gzip = true
+        file.pieces = true
+        if !counted { file.stored_len = 1234 }
+        let visit: fn(u64, [u8] -> ()) -> () = if visited { respond_piece_visit } else { respond_never_visit }
+        file.body = .Chunks { count: 2, visit }
+        file
+    }
+
+    fn files() -> Vec<bag.File> { [] }
+}
+
+priv fn respond_pieces(method: http.Method, counted: bool, visited: bool, headers: str) -> http.Response {
+    provide { RespondPieceFiles(counted, visited), RespondTestApp } { http.call(method, "/big.txt", headers) }
+}
+
+priv fn respond_members() -> Vec<u8> {
+    let out = respond_piece(0)
+    out.push_bytes(respond_piece(1))
+    out
+}
+
+test "HEAD as gzip uses stored_len without visiting the chunks" {
+    let res = respond_pieces(http.Method.Head, false, false, "Accept-Encoding: gzip")
+    assert res.status == 200
+    assert respond_has(res, "content-encoding", "gzip")
+    assert res.body is .SizedEmpty(n) && n == 1234
+}
+
+test "HEAD as gzip counts when stored_len is 0" {
+    let res = respond_pieces(http.Method.Head, true, true, "Accept-Encoding: gzip")
+    let want = respond_members().len()
+    assert res.body is .SizedEmpty(n) && n == want
+}
+
+test "a GET as gzip sends the members joined, unchanged" {
+    let wire = respond_wire(respond_pieces(http.Method.Get, true, true, "Accept-Encoding: gzip"))
+    let members = respond_members()
+    assert wire.len() > members.len()
+    assert wire.view_of()[wire.len() - members.len()..wire.len()].to_vec() == members
+}
+
+test "a range of a file in pieces is a 206 with those bytes" {
+    let range = "Range: bytes=${bag.MAX_CHUNK - 2}-${bag.MAX_CHUNK + 1}"
+    let res = respond_pieces(http.Method.Get, true, true, range)
+    assert res.status == 206
+    let wire = respond_wire(move res)
+    let want = std.bytes.of_str("aata")
+    assert wire.view_of()[wire.len() - 4..wire.len()].to_vec() == want
+}

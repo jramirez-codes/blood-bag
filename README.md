@@ -1,3 +1,5 @@
+[![HOL Blood scan](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fblood%2Fawesome-blood-bag)](https://hol.org/registry/blood-lang/awesome-blood-bag/trust?utm_source=hol_marketplace&utm_medium=blood_badge&utm_campaign=blood&utm_content=awesome-blood-bag&utm_term=awesome_blood)
+
 <p align="center">
   <img src="docs/assets/hero.svg" width="100%" alt="blood-bag. Your files, inside your Blood program. Point it at a folder, ship one binary.">
 </p>

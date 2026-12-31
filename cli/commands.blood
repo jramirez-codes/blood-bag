@@ -204,6 +204,10 @@ priv fn command_list(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails 
         out.push("  ")
         std.text.push_pad_start(mut out, "${stored[i].size}", stored_width, std.text.Char(' '))
         if stored[i].compressed { out.push("  compressed") }
+        if stored[i].same_as is .Some(k) {
+            out.push(if stored[i].compressed { ", " } else { "  " })
+            out.push("same contents as ${paths[k]}")
+        }
         out.push("\n")
     }
     let files = if assets.len() == 1 { "file" } else { "files" }

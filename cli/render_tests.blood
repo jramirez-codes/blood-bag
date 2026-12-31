@@ -414,3 +414,159 @@ test "the stored size counts every chunk" {
     assert stored[0].size == 1_198_375
     assert !stored[0].compressed
 }
+
+priv fn render_test_both(first: str, second: str) -> Vec<Asset> {
+    [
+        render_test_asset(first, std.bytes.of_str("same\n")),
+        render_test_asset(second, std.bytes.of_str("same\n")),
+    ]
+}
+
+/// The lines of the function `name` in names.blood after its `is_text:` line.
+priv fn render_test_body(names: str, name: str) -> str {
+    let after = names.split("pub fn ${name}() -> bag.File {")
+    assert after.len() == 2
+    let entry: str = after[1].split("\n}\n")[0].clone()
+    let rest = entry.split("is_text: ")
+    assert rest.len() == 2
+    rest[1].clone()
+}
+
+test "equal texts share one constant" {
+    let assets: Vec<Asset> = [
+        render_test_asset("a", std.bytes.of_str("same\n")),
+        render_test_asset("b", std.bytes.of_str("other\n")),
+        render_test_asset("c", std.bytes.of_str("same\n")),
+    ]
+    let outputs = render(render_test_config(false, false), assets, [])?
+    let names = render_test_text(outputs, "names.blood")
+    let data = render_test_text(outputs, "data_0000.blood")
+    assert render_test_count(data, "const T0:") == 1
+    assert render_test_count(data, "const T1:") == 1
+    assert !data.contains("T2")
+    assert render_test_count(names, "body: .Text(app.x.data.T0)\n") == 2
+    assert names.contains("path: r#\"a\"#\n")
+    assert names.contains("path: r#\"c\"#\n")
+}
+
+test "equal binary files of several chunks share the chunks and the visitor" {
+    let bytes: Vec<u8> = Vec.filled(bag.MAX_CHUNK + 1, 0xff)
+    let assets: Vec<Asset> = [render_test_asset("a", bytes), render_test_asset("b", bytes)]
+    let outputs = render(render_test_config(false, false), assets, [])?
+    let names = render_test_text(outputs, "names.blood")
+    let data = render_test_text(outputs, "data_0000.blood")
+    assert render_test_count(data, "const B0_") == 2
+    assert !data.contains("B1_")
+    assert render_test_count(data, "pub fn visit_") == 1
+    assert render_test_count(names, "body: .Chunks { count: 2, visit: app.x.data.visit_0 }\n") == 2
+}
+
+test "equal compressed files have the same body lines" {
+    let bytes = render_test_long()
+    let assets: Vec<Asset> = [render_test_asset("a", bytes), render_test_asset("b", bytes)]
+    let outputs = render(render_test_config(true, false), assets, [])?
+    let names = render_test_text(outputs, "names.blood")
+    let data = render_test_text(outputs, "data_0000.blood")
+    let body = render_test_body(names, "a")
+    assert body.contains("gzip: true\n        pieces: true\n        stored_len: ")
+    assert body.contains("visit: app.x.data.visit_0 }")
+    assert render_test_body(names, "b") == body
+    assert render_test_count(data, "pub fn visit_") == 1
+    assert !data.contains("B1_")
+}
+
+test "equal contents keep their own MIME types" {
+    let texts = render(render_test_config(false, false), render_test_both("a.css", "a.txt"), [])?
+    let text_names = render_test_text(texts, "names.blood")
+    assert text_names.contains("mime: r#\"text/css\"#\n")
+    assert text_names.contains("mime: r#\"text/plain\"#\n")
+    assert render_test_count(text_names, ".Text(app.x.data.T0)") == 2
+
+    let assets: Vec<Asset> = [render_test_asset("a.png", b"\x00\x01"), render_test_asset("a.bin", b"\x00\x01")]
+    let binary = render(render_test_config(false, false), assets, [])?
+    let names = render_test_text(binary, "names.blood")
+    assert names.contains("mime: r#\"image/png\"#\n")
+    assert names.contains("mime: r#\"application/octet-stream\"#\n")
+    assert render_test_count(names, "visit: app.x.data.visit_0 }") == 2
+}
+
+test "empty files share one constant, only with each other" {
+    let assets: Vec<Asset> = [
+        render_test_asset("a", b""),
+        render_test_asset("b", b"x"),
+        render_test_asset("c", b""),
+    ]
+    for compress in [false, true] {
+        let outputs = render(render_test_config(compress, false), assets, [])?
+        let names = render_test_text(outputs, "names.blood")
+        let data = render_test_text(outputs, "data_0000.blood")
+        assert render_test_count(names, ".Text(app.x.data.T0)") == 2
+        assert render_test_count(names, ".Text(app.x.data.T1)") == 1
+        assert render_test_count(data, "const T") == 2
+    }
+}
+
+test "files that differ in one byte share nothing" {
+    let assets: Vec<Asset> = [
+        render_test_asset("a", b"abc"),
+        render_test_asset("b", b"abd"),
+        render_test_asset("c", b"\x00bc"),
+        render_test_asset("d", b"\x00bd"),
+    ]
+    let outputs = render(render_test_config(false, false), assets, [])?
+    let data = render_test_text(outputs, "data_0000.blood")
+    assert data.contains("const T0:") && data.contains("const T1:")
+    assert data.contains("pub fn visit_2(") && data.contains("pub fn visit_3(")
+    let stored = render_stored(render_test_config(false, false), assets)?
+    for one in stored { assert one.same_as.is_none() && one.size > 0 }
+}
+
+test "the same input with equal files gives the same bytes" {
+    let assets = render_test_both("a", "b")
+    let first = render(render_test_config(true, true), assets, [])?
+    let second = render(render_test_config(true, true), assets, [])?
+    assert render_test_names(first) == render_test_names(second)
+    for output in first {
+        assert render_test_text(second, output.name) == render_test_text(first, output.name)
+    }
+}
+
+test "a file equal to one in an earlier data file refers to it" {
+    let small: Vec<u8> = [0, 1]
+    let large: Vec<u8> = Vec.filled(8 * bag.MAX_CHUNK, 0xff)
+    let assets: Vec<Asset> = [
+        render_test_asset("a", small),
+        render_test_asset("b", large),
+        render_test_asset("c", small),
+    ]
+    let outputs = render(render_test_config(false, false), assets, [])?
+    assert render_test_names(outputs) == "index.blood names.blood data_0000.blood data_0001.blood .gitattributes "
+    let first = render_test_text(outputs, "data_0000.blood")
+    let last = render_test_text(outputs, "data_0001.blood")
+    assert render_test_count(first, "const B0_0:") == 1
+    assert !last.contains("B0_") && !first.contains("B2_") && !last.contains("B2_")
+    let names = render_test_text(outputs, "names.blood")
+    assert render_test_count(names, "count: 1, visit: app.x.data.visit_0 }") == 2
+}
+
+test "a file that shares takes nothing, and names the first with its contents" {
+    let assets: Vec<Asset> = [
+        render_test_asset("a", b"same"),
+        render_test_asset("b", b"\x00other"),
+        render_test_asset("c", b"same"),
+        render_test_asset("d", b"same"),
+    ]
+    let config = render_test_config(false, false)
+    let stored = render_stored(config, assets)?
+    assert stored.len() == 4
+    assert stored[0].size == 4 && stored[0].same_as.is_none()
+    assert stored[1].same_as.is_none()
+    assert stored[2].size == 0 && (stored[2].same_as ?? 9) == 0
+    assert stored[3].size == 0 && (stored[3].same_as ?? 9) == 0
+
+    let distinct: Vec<Asset> = [render_test_asset("a", b"same"), render_test_asset("b", b"\x00other")]
+    let alone = render_stored(config, distinct)?
+    let total: u64 = 0
+    for one in stored { total += one.size }
+    assert total == alone[0].size + alone[1].size
+}

@@ -20,6 +20,14 @@ priv struct RenderData {
     done: Vec<Output>
     /// The bytes of file contents in all constants so far, in the form that the program holds.
     stored: u64
+    /// By contents and whether they are compressed.
+    homes: Map<str, RenderHome>
+}
+
+/// The file that has the constants, and the lines that refer to them.
+priv struct RenderHome {
+    i: u64
+    body: Vec<u8>
 }
 
 /// What an embedded file takes in the program.
@@ -46,7 +54,7 @@ pub fn render(config: Config, assets: Vec<Asset>, values: Vec<Value>) -> Vec<Out
     let entries = std.bytes.Bytes.new()
     render_head(mut entries, "${ns}.names")
     let head = "${RENDER_HEADER}namespace ${ns}.data\n"
-    let data = RenderData { current: std.bytes.Bytes.new(), done: [], head, stored: 0 }
+    let data = RenderData { current: std.bytes.Bytes.new(), done: [], head, stored: 0, homes: Map.new() }
     data.current.push_str(data.head)
     let i: u64 = 0
     for asset in assets {
@@ -70,16 +78,25 @@ pub fn render(config: Config, assets: Vec<Asset>, values: Vec<Value>) -> Vec<Out
     out
 }
 
-/// What each of `assets` takes in the program, measured by generating its code. One file at a time,
-/// and nothing of it is kept.
+/// What each of `assets` takes in the program, measured by generating its code. One file at a time:
+/// of its code, only the lines that an equal file would repeat are kept.
 pub fn render_stored(config: Config, assets: Vec<Asset>) -> Vec<Stored> fails { Fault } {
     render_check(config.ns, config.values)?
     let out: Vec<Stored> = Vec.with_capacity(assets.len())
+    let data = RenderData {
+        current: std.bytes.Bytes.new()
+        done: []
+        head: ""
+        stored: 0
+        homes: Map.new()
+    }
+    let i: u64 = 0
     for asset in assets {
         let entries = std.bytes.Bytes.new()
-        let data = RenderData { current: std.bytes.Bytes.new(), done: [], head: "", stored: 0 }
-        let compressed = render_entry(mut entries, mut data, config, asset, "f", 0)
-        out.push(Stored { size: data.stored, compressed, same_as: .None })
+        out.push(render_entry(mut entries, mut data, config, asset, "f", i))
+        data.current.clear()
+        data.done.clear()
+        i += 1
     }
     out
 }
@@ -147,8 +164,8 @@ priv fn render_head(mut out: std.bytes.Bytes, ns: str) {
     out.push_str("namespace ${ns}\n")
 }
 
-/// Writes the function of file `i` to names.blood and its contents to the data files. Returns
-/// whether they are compressed.
+/// Writes the function of file `i` to names.blood and its contents to the data files, unless an
+/// earlier file has the same ones. Returns what it takes.
 priv fn render_entry(
     mut entries: std.bytes.Bytes,
     mut data: RenderData,
@@ -156,7 +173,7 @@ priv fn render_entry(
     asset: Asset,
     name: str,
     i: u64,
-) -> bool {
+) -> Stored {
     let len = asset.bytes.len()
     let text = bag.is_text(asset.bytes)
     let packed: Option<Vec<Vec<u8>>> =
@@ -171,13 +188,23 @@ priv fn render_entry(
     let hash = std.enc.hex_str(std.hash.blake3(asset.bytes)[..])
     entries.push_str("\n        hash: \"${hash}\"\n        is_text: ${text}\n")
 
+    // Equal files can differ in whether they may be compressed.
+    let key = "${hash} ${packed.is_some()}"
+    if data.homes.get_view(key) is .Some(home) {
+        entries.push_bytes(home.body)
+        entries.push_str("    }\n}\n")
+        return Stored { size: 0, compressed: packed.is_some(), same_as: .Some(home.i) }
+    }
+
+    let before = data.stored
+    let body = std.bytes.Bytes.new()
     if packed is .Some(members) {
         let stored: u64 = 0
         for member in members {
             stored += member.len()
         }
-        entries.push_str("        gzip: true\n        pieces: true\n        stored_len: ${stored}\n")
-        render_chunks(mut entries, mut data, config.ns, i, members.len()) { j, mut out =>
+        body.push_str("        gzip: true\n        pieces: true\n        stored_len: ${stored}\n")
+        render_chunks(mut body, mut data, config.ns, i, members.len()) { j, mut out =>
             literal_pack(mut out, members[j])
         }
     } else if text && len <= RENDER_TEXT_MAX {
@@ -187,16 +214,18 @@ priv fn render_entry(
         item.push_byte('\n')
         render_place(mut data, item.view_of(), true)
         data.stored += len
-        entries.push_str("        body: .Text(${config.ns}.data.T${i})\n")
+        body.push_str("        body: .Text(${config.ns}.data.T${i})\n")
     } else {
         let count = (len + bag.MAX_CHUNK - 1) / bag.MAX_CHUNK
-        render_chunks(mut entries, mut data, config.ns, i, count) { j, mut out =>
+        render_chunks(mut body, mut data, config.ns, i, count) { j, mut out =>
             let from = j * bag.MAX_CHUNK
             literal_pack(mut out, asset.bytes[from..std.num.min(from + bag.MAX_CHUNK, len)])
         }
     }
+    entries.push_bytes(body.view_of())
+    data.homes.insert(move key, RenderHome { i, body: body.into_vec() })
     entries.push_str("    }\n}\n")
-    packed.is_some()
+    Stored { size: data.stored - before, compressed: packed.is_some(), same_as: .None }
 }
 
 /// Each `bag.MAX_CHUNK` piece of the contents as a gzip member of its own, if together they save

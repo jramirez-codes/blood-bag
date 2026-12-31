@@ -14,7 +14,7 @@ It sits next to your `package.blood`. Only `folders` is required. A key that doe
 | `hidden` | `false` | also embed files and folders whose name starts with a dot |
 | `namespace` | the folder's name | the namespace of the generated code |
 | `out` | `embedded/<namespace>` | where the generated code goes |
-| `compress` | `false` | store a file with gzip when that saves at least a tenth and 512 bytes |
+| `compress` | `false` | store a file with gzip when that saves at least a tenth and 512 bytes. `true` for every file, or a list of patterns for only those that match one |
 | `dev` | `false` | generate `disk`, for development mode. `true` puts it into `out`. A library that others fetch needs a folder instead, see [below](#development-mode-in-a-library) |
 | `max_total_mb` | `64` | refuse to embed more than this in total, up to 4096 |
 | `values` | `{}` | the build details and what they are without a `--define` |
@@ -24,6 +24,15 @@ or a package that `bag_http` needs has that name. A folder called `html` gets `h
 
 **Patterns** match the path inside the program, such as `static/site.css`. `*` is anything but `/`, `?` is one character, and `**`
 is any number of folders. A pattern without `/`, such as `*.map`, matches the file name in every folder.
+
+`compress` can be a list of patterns:
+
+```json
+"compress": ["*.js", "*.css", "data/**"]
+```
+
+This compresses scripts and style sheets in every folder, and everything below `data/`, where it saves enough. Other files are
+stored as they are. An empty list is the same as `false`.
 
 **Links** inside an embedded folder are followed. One that leads out of the folder is refused.
 

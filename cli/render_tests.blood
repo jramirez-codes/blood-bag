@@ -9,7 +9,7 @@ priv fn render_test_config(compress: bool, dev: bool) -> Config {
         out: "embedded"
         max_total: 100_000_000
         values: []
-        compress
+        compress: if compress { ["**"] } else { [] }
         dev
     }
 }
@@ -569,4 +569,74 @@ test "a file that shares takes nothing, and names the first with its contents" {
     let total: u64 = 0
     for one in stored { total += one.size }
     assert total == alone[0].size + alone[1].size
+}
+
+/// Whether each of the files called `paths`, all of which compress well, is compressed with `patterns`.
+priv fn render_test_packed(patterns: Vec<str>, paths: Vec<str>) -> Vec<bool> fails { Fault } {
+    let config = Config { compress: patterns.clone(), ..render_test_config(false, false) }
+    let text: Vec<u8> = Vec.filled(10_000, 'a')
+    let assets: Vec<Asset> = []
+    for path in paths {
+        assets.push(render_test_asset(path, text))
+    }
+    let out: Vec<bool> = []
+    for stored in render_stored(config, assets)? {
+        out.push(stored.compressed)
+    }
+    out
+}
+
+test "a pattern without a slash picks files to compress by name at any depth" {
+    assert render_test_packed(["*.js"], ["app.css", "app.js", "web/deep/app.js"])? == [false, true, true]
+}
+
+test "a pattern with a slash picks files to compress by path" {
+    let paths: Vec<str> = ["app.js", "web/app.js", "web/deep/app.js"]
+    assert render_test_packed(["web/*.js"], paths)? == [false, true, false]
+    assert render_test_packed(["web/**"], paths)? == [false, true, true]
+    assert render_test_packed(["web/"], paths)? == [false, true, true]
+}
+
+test "a match of any one pattern is enough to compress" {
+    assert render_test_packed(["*.css", "*.js"], ["app.css", "app.js", "app.txt"])? == [true, true, false]
+}
+
+test "an empty list compresses nothing, like false" {
+    let text: Vec<u8> = Vec.filled(10_000, 'a')
+    let assets: Vec<Asset> = [render_test_asset("app.js", text), render_test_asset("web/app.css", text)]
+    let config = Config { compress: [], ..render_test_config(false, false) }
+    let stored = render_stored(config, assets)?
+    assert !stored[0].compressed && !stored[1].compressed
+
+    let got = render(config, assets, [])?
+    let want = render(render_test_config(false, false), assets, [])?
+    assert got.len() == want.len()
+    for i in 0..got.len() {
+        assert got[i].name == want[i].name && got[i].bytes == want[i].bytes
+    }
+}
+
+test "compress true compresses every file" {
+    let config = Config.parse(r#"{"folders": ["assets"], "compress": true}"#)?
+    let text: Vec<u8> = Vec.filled(10_000, 'a')
+    let assets: Vec<Asset> = [render_test_asset("app.js", text), render_test_asset("web/deep/logo", text)]
+    let stored = render_stored(config, assets)?
+    assert stored[0].compressed && stored[1].compressed
+}
+
+test "a file that matches but saves too little is not compressed" {
+    let config = Config { compress: ["*.js"], ..render_test_config(false, false) }
+    let small: Vec<u8> = Vec.filled(400, 'a')
+    let random = render_test_random(5000)
+    let assets: Vec<Asset> = [render_test_asset("a.js", small), render_test_asset("r.js", random)]
+    let stored = render_stored(config, assets)?
+    assert !stored[0].compressed && !stored[1].compressed
+}
+
+test "names.blood marks only the files that the patterns match" {
+    let config = Config { compress: ["*.js"], ..render_test_config(false, false) }
+    let text: Vec<u8> = Vec.filled(10_000, 'a')
+    let assets: Vec<Asset> = [render_test_asset("app.css", text), render_test_asset("app.js", text)]
+    let outputs = render(config, assets, [])?
+    assert render_test_count(render_test_text(outputs, "names.blood"), "gzip: true") == 1
 }

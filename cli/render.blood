@@ -18,6 +18,16 @@ priv struct RenderData {
     head: str
     current: std.bytes.Bytes
     done: Vec<Output>
+    /// The bytes of file contents in all constants so far, in the form that the program holds.
+    stored: u64
+}
+
+/// What an embedded file takes in the program.
+@derive(Copy)
+pub struct Stored {
+    /// In bytes: a text up to `RENDER_TEXT_MAX` as it is, anything else as `literal_pack` writes it.
+    pub size: u64
+    pub compressed: bool
 }
 
 /// The generated files. `assets` are in the order of their paths, which `bag.find` relies on.
@@ -33,11 +43,11 @@ pub fn render(config: Config, assets: Vec<Asset>, values: Vec<Value>) -> Vec<Out
     let entries = std.bytes.Bytes.new()
     render_head(mut entries, "${ns}.names")
     let head = "${RENDER_HEADER}namespace ${ns}.data\n"
-    let data = RenderData { current: std.bytes.Bytes.new(), done: [], head }
+    let data = RenderData { current: std.bytes.Bytes.new(), done: [], head, stored: 0 }
     data.current.push_str(data.head)
     let i: u64 = 0
     for asset in assets {
-        render_entry(mut entries, mut data, config, asset, names[i], i)
+        let _ = render_entry(mut entries, mut data, config, asset, names[i], i)
         i += 1
     }
     render_close(mut data)
@@ -54,6 +64,20 @@ pub fn render(config: Config, assets: Vec<Asset>, values: Vec<Value>) -> Vec<Out
     }
     out.push(Output { name: ATTRIBUTES_NAME.clone(), bytes: render_attributes() })
     render_seal(mut out)
+    out
+}
+
+/// What each of `assets` takes in the program, measured by generating its code. One file at a time,
+/// and nothing of it is kept.
+pub fn render_stored(config: Config, assets: Vec<Asset>) -> Vec<Stored> fails { Fault } {
+    render_check(config.ns, config.values)?
+    let out: Vec<Stored> = Vec.with_capacity(assets.len())
+    for asset in assets {
+        let entries = std.bytes.Bytes.new()
+        let data = RenderData { current: std.bytes.Bytes.new(), done: [], head: "", stored: 0 }
+        let compressed = render_entry(mut entries, mut data, config, asset, "f", 0)
+        out.push(Stored { size: data.stored, compressed })
+    }
     out
 }
 
@@ -120,7 +144,8 @@ priv fn render_head(mut out: std.bytes.Bytes, ns: str) {
     out.push_str("namespace ${ns}\n")
 }
 
-/// Writes the function of file `i` to names.blood and its contents to the data files.
+/// Writes the function of file `i` to names.blood and its contents to the data files. Returns
+/// whether they are compressed.
 priv fn render_entry(
     mut entries: std.bytes.Bytes,
     mut data: RenderData,
@@ -128,7 +153,7 @@ priv fn render_entry(
     asset: Asset,
     name: str,
     i: u64,
-) {
+) -> bool {
     let len = asset.bytes.len()
     let text = bag.is_text(asset.bytes)
     let packed: Option<Vec<u8>> = if config.compress { render_pack(asset.bytes) } else { .None }
@@ -151,11 +176,13 @@ priv fn render_entry(
         literal_raw(mut item, asset.bytes)
         item.push_byte('\n')
         render_place(mut data, item.view_of(), true)
+        data.stored += len
         entries.push_str("        body: .Text(${config.ns}.data.T${i})\n")
     } else {
         render_chunks(mut entries, mut data, config.ns, asset.bytes, i)
     }
     entries.push_str("    }\n}\n")
+    packed.is_some()
 }
 
 /// The compressed contents, if they save enough.
@@ -183,6 +210,7 @@ priv fn render_chunks(
         item.clear()
         packed.clear()
         literal_pack(mut packed, stored[from..to])
+        data.stored += packed.len()
         item.push_str("const B${i}_${j}: str = ")
         literal_raw(mut item, packed.view_of())
         item.push_byte('\n')

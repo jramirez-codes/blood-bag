@@ -1,5 +1,3 @@
-[![HOL Blood scan](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fblood%2Fawesome-blood-bag)](https://hol.org/registry/blood-lang/awesome-blood-bag/trust?utm_source=hol_marketplace&utm_medium=blood_badge&utm_campaign=blood&utm_content=awesome-blood-bag&utm_term=awesome_blood)
-
 <p align="center">
   <img src="docs/assets/hero.svg" width="100%" alt="blood-bag. Your files, inside your Blood program. Point it at a folder, ship one binary.">
 </p>
@@ -7,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/jramirez-codes/blood-bag/actions/workflows/ci.yml"><img src="https://github.com/jramirez-codes/blood-bag/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written_in-Blood_0.0.28-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="Written in Blood 0.0.28"></a>
-  <a href="https://bloodpkg.org/pkg/jramirez-codes/blood-bag/bag/"><img src="https://img.shields.io/badge/BloodPkg-bag-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="bag on BloodPkg"></a>
+  <a href="https://hol.org/registry/blood-lang/awesome-blood-bag/trust?utm_source=hol_marketplace&utm_medium=blood_badge&utm_campaign=blood&utm_content=awesome-blood-bag&utm_term=awesome_blood"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fblood%2Fawesome-blood-bag&style=flat-square&labelColor=0a0a0a" alt="HOL Blood scan"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="MIT license"></a>
 </p>
 

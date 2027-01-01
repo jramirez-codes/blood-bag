@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/jramirez-codes/blood-bag/actions/workflows/ci.yml"><img src="https://github.com/jramirez-codes/blood-bag/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written_in-Blood_0.0.28-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="Written in Blood 0.0.28"></a>
+  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written_in-Blood_0.0.30-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="Written in Blood 0.0.30"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="MIT license"></a>
 </p>
 
@@ -29,7 +29,7 @@ texts. You ship one binary, and nothing can go missing next to it.
 
 ## Start
 
-Build the command. You need [Blood](https://blood-lang.org) 0.0.28:
+Build the command. You need [Blood](https://blood-lang.org) 0.0.30:
 
 ```sh
 git clone --branch v0.2.0 https://github.com/jramirez-codes/blood-bag
@@ -158,24 +158,24 @@ A bigger binary, a longer build, and a step before the build.
 
 | Embedded | Stored | Build | Memory | Binary | Start |
 |---|---|---|---|---|---|
-| nothing | | 0.9 s | 234 MB | 0.12 MB | 1.4 ms |
-| 1 MB | plain | 1.0 s | 277 MB | 1.30 MB | 1.5 ms |
-| 1 MB | compressed | 1.0 s | 267 MB | 0.88 MB | 1.5 ms |
-| 5 MB | plain | 1.2 s | 408 MB | 5.58 MB | 1.6 ms |
-| 5 MB | compressed | 1.1 s | 361 MB | 3.51 MB | 1.7 ms |
-| 20 MB | plain | 2.3 s | 825 MB | 23.08 MB | 1.7 ms |
-| 20 MB | compressed | 2.2 s | 627 MB | 13.35 MB | 1.8 ms |
+| nothing | | 0.9 s | 245 MB | 0.11 MB | 1.6 ms |
+| 1 MB | plain | 1.0 s | 282 MB | 1.19 MB | 1.6 ms |
+| 1 MB | compressed | 1.0 s | 270 MB | 0.87 MB | 1.6 ms |
+| 5 MB | plain | 1.2 s | 394 MB | 5.48 MB | 1.5 ms |
+| 5 MB | compressed | 1.1 s | 334 MB | 3.50 MB | 1.5 ms |
+| 20 MB | plain | 1.9 s | 818 MB | 22.98 MB | 1.5 ms |
+| 20 MB | compressed | 1.5 s | 641 MB | 13.34 MB | 1.6 ms |
 
-One run of `dev/measure` on an AMD Ryzen 9 6900HX, x86_64 Linux, Blood 0.0.28 in Docker, while other programs kept the machine busy. Half of the bytes are random, as in images,
+One run of `dev/measure` on an AMD Ryzen 9 6900HX, x86_64 Linux, Blood 0.0.30 in Docker. Half of the bytes are random, as in images,
 and half are text that packs well. "Build" is a release build with an empty cache. "Memory" is the most the
 compiler used for it. Binary files take a seventh more room than on disk, since they are stored as text. "Start" runs a program that reads one small file.
 
 | Read of a 20 MB file | Time |
 |---|---|
-| 10 bytes of it | 0.54 ms |
-| all of it | 12.09 ms |
-| 10 bytes of it, compressed | 0.40 ms |
-| all of it, compressed | 9.15 ms |
+| 10 bytes of it | 0.48 ms |
+| all of it | 10.54 ms |
+| 10 bytes of it, compressed | 0.38 ms |
+| all of it, compressed | 8.72 ms |
 
 A small range unpacks only the 1 MiB pieces it touches, of a plain file and of a compressed one.
 

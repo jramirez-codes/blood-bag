@@ -1,7 +1,7 @@
 # What we ran into in Blood
 
 Limits and bugs of Blood that shaped blood-bag, each with the smallest program that shows it. All were seen on Blood 0.0.28,
-x86_64 Linux, in the container of `dev/blood`. None has been reported to the Blood project.
+x86_64 Linux, in the container of `dev/blood`. On 0.0.30 they are still there, except where an entry says otherwise. None has been reported to the Blood project.
 
 ## A byte literal takes hundreds of times its size in memory to compile
 
@@ -55,6 +55,7 @@ priv fn at(i: u64) -> File {
 - **Expected:** time that grows with the number of arms, as it does when every arm holds `.Text("x")` instead: 0.1 s for 1,000
   arms and 0.2 s for 2,000.
 - **Happened:** 2.6 s for 500 arms, and not finished after 12 s for 1,000.
+- **Fixed by 0.0.30:** 0.2 s for 500 arms and 0.6 s for 1,000, where 0.0.28 took 1.7 s and 12.4 s in the same test.
 - **In blood-bag:** every file has a function of its own that builds its `File`, and `at` only calls those. 5,000 files are
   checked in 0.8 s.
 
@@ -150,7 +151,7 @@ pub layer Disk: Notes needs { std.sys.Fs } {
   `res = helper(move res, ..)`.
 - **Expected:** it checks.
 - **Happened:** `[lower] unsupported ownership: BIR ownership rule UseUninit`.
-- **No small program shows it yet:** the attempts to reduce it all passed.
+- **No small program shows it yet:** the attempts to reduce it all passed. Not tried again on 0.0.30.
 - **In blood-bag:** the body is chosen first with `let body = if ..`, and the response is built from it at once.
 
 ## A fetched package may not contain `dbg`, and only `check` always says so

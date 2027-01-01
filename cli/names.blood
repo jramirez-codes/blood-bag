@@ -76,7 +76,7 @@ priv fn names_cut(move name: std.bytes.Bytes) -> str {
     std.text.from_utf8_slice(bytes[..end]) ?? "file"
 }
 
-/// Whether a function of this name can't be defined or called: Blood 0.0.28's keywords, and
+/// Whether a function of this name can't be defined or called: Blood 0.0.30's keywords, and
 /// `main`, which only the platform may call.
 priv fn names_is_reserved(name: str) -> bool {
     match name {

@@ -388,7 +388,7 @@ priv fn config_default_namespace(path: str) -> str {
     id
 }
 
-/// The words that Blood 0.0.28 doesn't compile as a part of a namespace, and `is`, an operator that
+/// The words that Blood 0.0.30 doesn't compile as a part of a namespace, and `is`, an operator that
 /// is left out to be safe.
 priv fn config_is_keyword(word: str) -> bool {
     match word {

@@ -32,7 +32,7 @@ texts. You ship one binary, and nothing can go missing next to it.
 Build the command. You need [Blood](https://blood-lang.org) 0.0.30:
 
 ```sh
-git clone --branch v0.2.0 https://github.com/jramirez-codes/blood-bag
+git clone --branch v0.2.1 https://github.com/jramirez-codes/blood-bag
 cd blood-bag
 blood build blood_bag.main --release -o blood-bag   # put it somewhere on your PATH
 ```
@@ -40,7 +40,7 @@ blood build blood_bag.main --release -o blood-bag   # put it somewhere on your P
 Then, in the folder of your own `package.blood`, with your files in `assets/`:
 
 ```sh
-blood pkg add github:jramirez-codes/blood-bag@v0.2.0 --path bag
+blood pkg add github:jramirez-codes/blood-bag@v0.2.1 --path bag
 blood-bag init assets   # writes the config, blood-bag.json
 blood-bag gen           # writes the Blood code, into embedded/assets
 ```

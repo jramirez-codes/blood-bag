@@ -1,6 +1,6 @@
 Package {
     name: "bag_http"
-    version: "0.2.0"
+    version: "0.2.1"
     // This package reaches nothing itself: `http` may not ask for more than its user has.
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [

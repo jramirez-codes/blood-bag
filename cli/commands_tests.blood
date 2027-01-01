@@ -256,7 +256,7 @@ priv fn command_test_run(args: Vec<str>) -> (u8, str, str) needs { std.sys.Fs, s
 test "help, version and what is unknown" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.make_dir_all("/p")?
-        assert command_test_run(["--version"])? == (0, "blood-bag 0.2.0\n", "")
+        assert command_test_run(["--version"])? == (0, "blood-bag 0.2.1\n", "")
         for flag in ["--help", "-h", "help"] {
             let (status, out, err) = command_test_run([flag.clone()])?
             assert status == 0 && err == ""

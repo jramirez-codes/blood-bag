@@ -217,6 +217,6 @@ share in front of them, or replace the header of the answer.
 - **A library that others fetch must not set `"dev": true`.** Give it a [folder](#development-mode-in-a-library) in another member.
 - **Compressed files are unpacked at every call**, though only the 1 MiB pieces that the call reads. Keep the result if you need it often.
 - **Two files with one name in different case** both work, but a case-insensitive disk can hold only one of them.
-- **Tested on Linux (x86_64 and ARM) and macOS 15 (Apple silicon)** with Blood 0.0.28, and nowhere else yet.
+- **Tested on Linux (x86_64 and ARM) and macOS 15 (Apple silicon)** with Blood 0.0.30, and nowhere else yet.
 
 What we ran into in Blood itself is in [blood-findings.md](blood-findings.md).

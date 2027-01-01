@@ -2,8 +2,8 @@
 # Installs the pinned Blood compiler on a macOS runner of GitHub Actions, and tells dev/blood to use it.
 # It refuses to run anywhere else: Blood isn't installed on developers' machines.
 set -euo pipefail
-version=0.0.28
-sha256=67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+version=0.0.30
+sha256=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed
 if [ "${GITHUB_ACTIONS:-}" != true ] || [ "$(uname -sm)" != "Darwin arm64" ]; then
     echo "dev/install-macos runs only in GitHub Actions on macOS arm64" >&2
     exit 2

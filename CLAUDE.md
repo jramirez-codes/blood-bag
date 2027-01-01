@@ -13,14 +13,15 @@ A Blood library, and the command that generates code for it, which embed files i
 - `dev/`: `roundtrip`, `readme` and `example` are tests that CI runs. `measure` gives the table in the README.
 
 ## Measured on Blood 0.0.28 (x86_64 Linux)
-- `const X: [u8; N] = b"..."` works up to 1,048,576 bytes; above that: `invalid_const_expression`. `const X: [u8] = ...` is refused.
+The limits of literals, the keywords and the findings in `docs/` were checked again on 0.0.30; the costs of `http` and of cloning weren't.
+- `const X: [u8; N] = b"..."` works up to 1,048,576 bytes; above that: `invalid_const_expression`. `const X: [u8] = b"abc"` passes `check`; larger ones weren't tried.
 - A `.blood` file over 16 MiB is refused. A random byte costs about 2.9 bytes of source, so split over several files well before that.
 - `const T: str = r###"..."###` takes megabytes (4 MB built in 0.5 s). It is verbatim: `$`, `{`, `\` need no escape. Pick more `#` than the text holds.
 - A function can't return a `[u8]` view of a constant (`view_escapes`), but it can return a `str` constant, pass `X[..]` to a closure, or copy into a `Vec<u8>`.
 - A byte literal costs `check` about 450 bytes of memory per byte (8 MiB: 3.7 GB). A `str` costs next to nothing, so binary data is
   stored as text, 7 bits in each character: `literal_pack` in `cli/`, `bag.lend` in `bag/`.
 - As byte literals, 1 MB of random bytes: 1.4 s for a release build. 4 MB in four chunks: 3.4 s. The binary grows by the size of the data.
-- Many calls to one large `match` whose arms hold a function pointer make `check` take minutes. Hence one function per file in `names.blood`.
+- Many calls to one large `match` whose arms hold a function pointer made `check` take minutes on 0.0.28 (1,000 arms: 12.4 s, and 0.6 s on 0.0.30). Hence one function per file in `names.blood`.
 - `dbg` calls `Show` in a development build only. The generated `disk` relies on it to refuse release builds.
 - CI also runs on ARM Linux and macOS 15. macOS has no Docker there: `dev/install-macos` installs Blood on the runner and `BLOOD_BAG_NATIVE=1`
   makes `dev/blood` use it. So the `dev/` scripts that CI runs must work with bash 3.2 and BSD tools. APFS refuses file names that aren't UTF-8.
@@ -38,7 +39,7 @@ Measure again before relying on anything else, and write what you find here.
 - Pre-alpha language that you weren't trained on: before writing any, read `dev/blood --sh 'cat /opt/blood/share/skill/SKILL.md'`, then
   `references/language.md` and `references/traps.md` beside it, and the topics of `dev/blood guide` you need (packages, testing, effects). Look up
   signatures in `std.sig` and `pkg.sig` there. Never guess an API. `~/Documents/blood-projects/blood-transfuse/src` is working code to learn from: read only.
-- Blood and Clang aren't installed on this machine and must not be. `dev/blood` runs them in Docker, pinned to 0.0.28.
+- Blood and Clang aren't installed on this machine and must not be. `dev/blood` runs them in Docker, pinned to 0.0.30. To raise it: `dev/Dockerfile`, `dev/install-macos`, `workspace.blood` and `package.lock` together.
 - Use std before writing helpers: `std.compress`, `std.mime`, `std.hash.blake3`, `std.path`, `std.sys.Fs.write_atomic`. No community packages.
 - The same input gives the same output, byte for byte, on every machine: sorted by path, no times, no absolute paths, LF only.
 - File names and contents are untrusted: a name or text must never be able to break out of a literal, a comment or an identifier in the generated code.

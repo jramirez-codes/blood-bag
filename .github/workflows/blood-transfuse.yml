@@ -1,6 +1,6 @@
 # Upgrades Blood when a new version ships, and opens one pull request: https://github.com/jramirez-codes/blood-transfuse
 # It raises the pin in workspace.blood, but not the version and the checksums in dev/, which CI tests with.
-# Raise those by hand in the same pull request, or CI still passes with the old compiler
+# Raise those by hand in the same pull request: until then CI fails, since the old compiler refuses the new package.lock
 name: Blood upgrade
 on:
   schedule:
